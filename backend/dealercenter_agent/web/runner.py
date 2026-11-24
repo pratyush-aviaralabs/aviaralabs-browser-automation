@@ -196,6 +196,8 @@ def run_pipeline(
     *,
     vin: str | None,
     stock_number: str | None,
+    po_number: str | None = None,
+    customer_name: str | None = None,
     vendor_name: str,
     invoice_number: str,
     category: str,
@@ -235,7 +237,13 @@ def run_pipeline(
                     search_result = _run_step(
                         emit,
                         "SearchInvoiceTool",
-                        lambda: SearchInvoiceTool().run(driver, vin=vin, stock_number=stock_number),
+                        lambda: SearchInvoiceTool().run(
+                            driver,
+                            vin=vin,
+                            stock_number=stock_number,
+                            po_number=po_number,
+                            customer_name=customer_name,
+                        ),
                     )
 
                     if search_result is not None:

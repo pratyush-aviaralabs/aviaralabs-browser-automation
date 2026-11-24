@@ -235,7 +235,13 @@ def process_workflow_run(invoice_id: int) -> None:
                         search_result = tracker.run_step(
                             "SearchInvoiceTool",
                             lambda: SearchInvoiceTool().run(
-                                driver, vin=invoice.vin, stock_number=invoice.stock_number
+                                driver,
+                                vin=invoice.vin,
+                                stock_number=invoice.stock_number,
+                                po_number=invoice.po_number,
+                                customer_name=(invoice.payload_json or {})
+                                .get("raw_data", {})
+                                .get("bill_to_name"),
                             ),
                         )
 

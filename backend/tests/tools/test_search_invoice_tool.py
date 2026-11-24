@@ -77,17 +77,18 @@ def test_search_fails_when_edit_vehicle_modal_never_opens(fake_driver_edit_vehic
     assert "Edit Vehicle modal did not open" in exc.value.reason
 
 
-def test_search_holds_without_clicking_when_both_inventory_and_deal_match(
+def test_search_takes_inventory_path_when_both_inventory_and_deal_match(
     fake_driver_both_inventory_and_deal_match,
 ):
-    """Confirmed required live (2026-11-18): both an Inventory and a
-    Deal match for the same query must hold — report both, click into
-    neither — not silently prefer one."""
+    """Confirmed required (2026-11-21): both an Inventory and a Deal
+    match for the same query takes the Inventory path, same as a plain
+    single-Inventory match — no hold, no new tool."""
     driver = fake_driver_both_inventory_and_deal_match
-    with pytest.raises(StepFailure) as exc:
-        SearchInvoiceTool().run(driver, vin="1FTFW1E81NFAG16336", stock_number=None)
-    assert "both an Inventory match and a Deal match" in exc.value.reason
-    assert driver.clicks == []
+    result = SearchInvoiceTool().run(driver, vin="1FTFW1E81NFAG16336", stock_number=None)
+    assert result.status == ToolStatus.SUCCESS
+    assert result.data["match_type"] == "inventory"
+    assert result.data["also_matched_deal"] == "Deal #: 16228 ... Last 6 VIN: G16336"
+    assert SEARCH_RESULT_ROW_SELECTOR in driver.clicks
 
 
 def test_search_falls_back_to_stock_number_when_vin_tier_finds_nothing(
@@ -99,6 +100,36 @@ def test_search_falls_back_to_stock_number_when_vin_tier_finds_nothing(
     assert result.status == ToolStatus.SUCCESS
     assert result.data["match_type"] == "inventory"
     assert result.data["query"] == "22421"
+
+
+def test_search_falls_back_to_po_number_when_vin_and_stock_number_are_missing(
+    fake_driver_falls_back_to_po_number,
+):
+    """VIN and stock number are both unavailable — falls straight to
+    the PO-number tier without raising."""
+    result = SearchInvoiceTool().run(
+        fake_driver_falls_back_to_po_number, vin=None, stock_number=None, po_number="PO-4471"
+    )
+    assert result.status == ToolStatus.SUCCESS
+    assert result.data["match_type"] == "inventory"
+    assert result.data["query"] == "PO-4471"
+
+
+def test_search_falls_back_to_customer_name_when_po_number_also_finds_nothing(
+    fake_driver_falls_back_to_customer_name,
+):
+    """VIN, stock number, and PO number are all unavailable/empty —
+    customer name is the last-resort tier."""
+    result = SearchInvoiceTool().run(
+        fake_driver_falls_back_to_customer_name,
+        vin=None,
+        stock_number=None,
+        po_number=None,
+        customer_name="Monson",
+    )
+    assert result.status == ToolStatus.SUCCESS
+    assert result.data["match_type"] == "inventory"
+    assert result.data["query"] == "Monson"
 
 
 def test_search_fails_distinctly_on_no_match(fake_driver_no_matches):

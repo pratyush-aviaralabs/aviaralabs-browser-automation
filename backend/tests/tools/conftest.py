@@ -207,14 +207,50 @@ def fake_driver_edit_vehicle_never_opens() -> FakeBrowserDriver:
 
 @pytest.fixture
 def fake_driver_both_inventory_and_deal_match() -> FakeBrowserDriver:
-    """Confirmed required live (2026-11-18): when both an Inventory and
-    a Deal match turn up for the same query, hold and report both —
-    click into neither."""
+    """Confirmed required (2026-11-21): when both an Inventory and a
+    Deal match turn up for the same query, take the Inventory path —
+    same as a plain single-Inventory match."""
     driver = FakeBrowserDriver()
     driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
         "2022 FORD F150 ... Last 6 VIN: G16336",
         "Deal #: 16228 ... Last 6 VIN: G16336",
     ]
+    driver.on_wait_visible = lambda sel, t: True
+    return driver
+
+
+@pytest.fixture
+def fake_driver_falls_back_to_po_number() -> FakeBrowserDriver:
+    """VIN and stock-number tiers find nothing; PO-number tier finds a
+    single Inventory match."""
+    driver = FakeBrowserDriver()
+
+    def on_find_all_text(selector: str) -> list[str]:
+        last_query = driver.filled.get(SEARCH_INVOICE_BOX_SELECTOR)
+        if selector == SEARCH_RESULT_ROW_SELECTOR and last_query == "PO-4471":
+            return ["2022 FORD F150 ... PO #: PO-4471"]
+        return []
+
+    driver.on_find_all_text = on_find_all_text
+    driver.on_wait_visible = lambda sel, t: True
+    return driver
+
+
+@pytest.fixture
+def fake_driver_falls_back_to_customer_name() -> FakeBrowserDriver:
+    """VIN, stock-number, AND PO-number tiers all find nothing;
+    customer-name tier finds a single Inventory match — the last-resort
+    tier."""
+    driver = FakeBrowserDriver()
+
+    def on_find_all_text(selector: str) -> list[str]:
+        last_query = driver.filled.get(SEARCH_INVOICE_BOX_SELECTOR)
+        if selector == SEARCH_RESULT_ROW_SELECTOR and last_query == "Monson":
+            return ["2022 FORD F150 ... Monson"]
+        return []
+
+    driver.on_find_all_text = on_find_all_text
+    driver.on_wait_visible = lambda sel, t: True
     return driver
 
 

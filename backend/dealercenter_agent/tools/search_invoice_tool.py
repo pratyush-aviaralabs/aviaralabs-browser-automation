@@ -86,11 +86,16 @@ def _is_deal_row(text: str) -> bool:
 
 
 class SearchInvoiceTool(Tool):
-    """Two sequential search tiers: VIN last-6 first, then stock number.
-    Each tier reads every result row (Inventory and Deal share one
-    selector, confirmed live — see SEARCH_RESULT_ROW_SELECTOR) and
-    classifies by content. "not found in inventory" is the exact
-    string the existing skill's callback contract requires.
+    """Four sequential search tiers: VIN last-6, then stock number, then
+    PO number, then customer name — each one only tried if its field was
+    given and every earlier tier came up empty. The PO-number/customer-
+    name tiers exist specifically for invoices with no VIN and no stock
+    number (the two more reliable identifiers), per the same identify-
+    this-vehicle-however-we-can intent as the VIN->stock fallback. Each
+    tier reads every result row (Inventory and Deal share one selector,
+    confirmed live — see SEARCH_RESULT_ROW_SELECTOR) and classifies by
+    content. "not found in inventory" is the exact string the existing
+    skill's callback contract requires.
 
     - Exactly one Inventory match, no Deal match: click through,
       landing on the vehicle detail page (unchanged from before).
@@ -98,9 +103,10 @@ class SearchInvoiceTool(Tool):
       Deal -> Deal Details modal -> vehicle link -> Edit Vehicle modal,
       which is functionally the same vehicle-detail surface
       CostAddTool/FileUploadTool already work against.
-    - Both an Inventory AND a Deal match for the same query: hold —
-      report both, click into neither. Resolving that ambiguity needs
-      a human, same as the existing ">1 match" ambiguous case.
+    - Both an Inventory AND a Deal match for the same query: confirmed
+      required (2026-11-21) — take the Inventory path, same as a plain
+      single-Inventory match. The Deal match is reported in the result
+      data but not acted on.
     - More than one match within either category: ambiguous, same as
       before."""
 
@@ -111,6 +117,8 @@ class SearchInvoiceTool(Tool):
         driver: BrowserDriver,
         vin: str | None = None,
         stock_number: str | None = None,
+        po_number: str | None = None,
+        customer_name: str | None = None,
         **kwargs,
     ) -> ToolResult:
         if vin:
@@ -120,6 +128,16 @@ class SearchInvoiceTool(Tool):
 
         if stock_number:
             result = self._search_once(driver, stock_number)
+            if result is not None:
+                return result
+
+        if po_number:
+            result = self._search_once(driver, po_number)
+            if result is not None:
+                return result
+
+        if customer_name:
+            result = self._search_once(driver, customer_name)
             if result is not None:
                 return result
 
@@ -151,14 +169,11 @@ class SearchInvoiceTool(Tool):
                 f"ambiguous match: {len(deal_rows)} Deal rows for query {query!r}",
             )
 
-        if inventory_rows and deal_rows:
-            raise StepFailure(
-                self.name,
-                f"found both an Inventory match and a Deal match for query {query!r} — "
-                f"holding, no action taken: inventory={inventory_rows[0]!r} deal={deal_rows[0]!r}",
-            )
-
         if len(inventory_rows) == 1:
+            # Confirmed required (2026-11-21): when a Deal match is ALSO
+            # present for this same query, still take the Inventory path
+            # — don't hold/escalate. also_matched_deal records that for
+            # anyone auditing the run; it doesn't change the click path.
             driver.click(SEARCH_RESULT_ROW_SELECTOR)
             if not driver.wait_visible(VEHICLE_DETAIL_LOADED_SELECTOR, timeout_ms=15000):
                 raise StepFailure(
@@ -166,7 +181,12 @@ class SearchInvoiceTool(Tool):
                 )
             return ToolResult(
                 status=ToolStatus.SUCCESS,
-                data={"match_type": "inventory", "row_text": inventory_rows[0], "query": query},
+                data={
+                    "match_type": "inventory",
+                    "row_text": inventory_rows[0],
+                    "query": query,
+                    "also_matched_deal": deal_rows[0] if deal_rows else None,
+                },
             )
 
         if len(deal_rows) == 1:
