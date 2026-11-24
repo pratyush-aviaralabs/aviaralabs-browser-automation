@@ -53,6 +53,54 @@ def test_create_scheduler_accepts_other_target_statuses(client, target_status):
     assert resp.json()["target_status"] == target_status
 
 
+def test_create_failed_scheduler_with_failure_cutoff_hours(client):
+    resp = client.post(
+        "/schedulers", json={**DAILY_PAYLOAD, "target_status": "FAILED", "failure_cutoff_hours": 30}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["failure_cutoff_hours"] == 30
+
+
+def test_create_non_failed_scheduler_ignores_failure_cutoff_hours_silently(client):
+    """failure_cutoff_hours only means anything for target_status ==
+    FAILED — rather than erroring on a stray value for another target
+    status, it's just not persisted, so a plain target_status switch in
+    the UI can't be blocked by a leftover cutoff value."""
+    resp = client.post(
+        "/schedulers",
+        json={**DAILY_PAYLOAD, "target_status": "READY_FOR_PROCESSING", "failure_cutoff_hours": 30},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["failure_cutoff_hours"] is None
+
+
+def test_create_scheduler_rejects_non_positive_failure_cutoff_hours(client):
+    resp = client.post(
+        "/schedulers", json={**DAILY_PAYLOAD, "target_status": "FAILED", "failure_cutoff_hours": 0}
+    )
+    assert resp.status_code == 422
+
+
+def test_update_scheduler_can_set_failure_cutoff_hours(client):
+    created = client.post("/schedulers", json={**DAILY_PAYLOAD, "target_status": "FAILED"}).json()
+    assert created["failure_cutoff_hours"] is None
+
+    resp = client.patch(f"/schedulers/{created['id']}", json={"failure_cutoff_hours": 48})
+    assert resp.status_code == 200
+    assert resp.json()["failure_cutoff_hours"] == 48
+
+
+def test_update_scheduler_clears_failure_cutoff_hours_when_target_status_changes_away_from_failed(client):
+    created = client.post(
+        "/schedulers", json={**DAILY_PAYLOAD, "target_status": "FAILED", "failure_cutoff_hours": 30}
+    ).json()
+    assert created["failure_cutoff_hours"] == 30
+
+    resp = client.patch(f"/schedulers/{created['id']}", json={"target_status": "READY_FOR_PROCESSING"})
+    assert resp.status_code == 200
+    assert resp.json()["failure_cutoff_hours"] is None
+
+
 def test_create_scheduler_rejects_empty_occurrences(client):
     resp = client.post("/schedulers", json={**DAILY_PAYLOAD, "occurrences": []})
     assert resp.status_code == 422

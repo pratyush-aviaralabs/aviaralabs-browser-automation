@@ -206,6 +206,15 @@ class Scheduler(Base):
     name: Mapped[str] = mapped_column(String(100))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     target_status: Mapped[str] = mapped_column(String(40), default="READY_FOR_PROCESSING")
+    # Only meaningful when target_status == FAILED — confirmed required
+    # (2026-11-23): Aviara Connect gives up waiting on our callback
+    # after ~30h on its own end, so re-queueing a FAILED invoice past
+    # that point just burns compute on something the caller has
+    # already stopped watching (they'll either resend it fresh or a
+    # human will follow up manually). Clock starts at Invoice.created_at
+    # (ingestion time), matching when Aviara Connect's own 30h window
+    # starts. Nullable/unused for every other target_status.
+    failure_cutoff_hours: Mapped[int | None] = mapped_column(Integer, nullable=True)
     frequency_unit: Mapped[str] = mapped_column(String(10))  # HOUR | DAY | WEEK | MONTH
     timezone: Mapped[str] = mapped_column(String(50), default="UTC")
     last_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

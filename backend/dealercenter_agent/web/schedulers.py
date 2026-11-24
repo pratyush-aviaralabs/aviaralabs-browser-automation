@@ -48,10 +48,16 @@ def _validate_scheduler_payload(body: dict) -> None:
         raise HTTPException(422, f"frequency_unit must be one of {FREQUENCY_UNITS}")
     if not is_valid_timezone(body.get("timezone", "UTC")):
         raise HTTPException(422, f"timezone {body.get('timezone')!r} is not a recognized IANA timezone")
-    if body.get("target_status", s.READY_FOR_PROCESSING) not in _ALLOWED_TARGET_STATUSES:
+    target_status = body.get("target_status", s.READY_FOR_PROCESSING)
+    if target_status not in _ALLOWED_TARGET_STATUSES:
         raise HTTPException(
             422, f"target_status must be one of {sorted(_ALLOWED_TARGET_STATUSES)} (more coming later)"
         )
+    failure_cutoff_hours = body.get("failure_cutoff_hours")
+    if failure_cutoff_hours is not None and (
+        not isinstance(failure_cutoff_hours, (int, float)) or failure_cutoff_hours <= 0
+    ):
+        raise HTTPException(422, "failure_cutoff_hours must be a positive number")
     occurrences = body.get("occurrences") or []
     if not occurrences:
         raise HTTPException(422, "at least one occurrence is required")
@@ -68,6 +74,7 @@ def _scheduler_to_dict(session, scheduler: Scheduler) -> dict:
         "name": scheduler.name,
         "is_active": scheduler.is_active,
         "target_status": scheduler.target_status,
+        "failure_cutoff_hours": scheduler.failure_cutoff_hours,
         "frequency_unit": scheduler.frequency_unit,
         "timezone": scheduler.timezone,
         "last_run_at": scheduler.last_run_at.isoformat() if scheduler.last_run_at else None,
@@ -114,13 +121,15 @@ def create_scheduler(body: dict):
     _validate_scheduler_payload(body)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
+    target_status = body.get("target_status", s.READY_FOR_PROCESSING)
     with _SESSION_FACTORY() as session:
         tenant = _get_or_create_default_tenant(session)
         scheduler = Scheduler(
             tenant_id=tenant.id,
             name=body.get("name") or "Untitled scheduler",
             is_active=body.get("is_active", True),
-            target_status=body.get("target_status", s.READY_FOR_PROCESSING),
+            target_status=target_status,
+            failure_cutoff_hours=body.get("failure_cutoff_hours") if target_status == s.FAILED else None,
             frequency_unit=body["frequency_unit"],
             timezone=body.get("timezone", "UTC"),
         )
@@ -145,6 +154,7 @@ def update_scheduler(scheduler_id: int, body: dict):
         merged = {
             "frequency_unit": body.get("frequency_unit", scheduler.frequency_unit),
             "target_status": body.get("target_status", scheduler.target_status),
+            "failure_cutoff_hours": body.get("failure_cutoff_hours", scheduler.failure_cutoff_hours),
             "timezone": body.get("timezone", scheduler.timezone),
             "occurrences": body.get(
                 "occurrences",
@@ -167,6 +177,12 @@ def update_scheduler(scheduler_id: int, body: dict):
         if "is_active" in body:
             scheduler.is_active = body["is_active"]
         scheduler.target_status = merged["target_status"]
+        # Cleared whenever target_status isn't FAILED — a stale cutoff
+        # from a previous FAILED configuration shouldn't silently carry
+        # forward (and shouldn't block a plain target_status change).
+        scheduler.failure_cutoff_hours = (
+            merged["failure_cutoff_hours"] if merged["target_status"] == s.FAILED else None
+        )
         scheduler.frequency_unit = merged["frequency_unit"]
         if "timezone" in body:
             scheduler.timezone = body["timezone"]

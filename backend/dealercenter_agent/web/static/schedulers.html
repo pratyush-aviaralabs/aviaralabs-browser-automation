@@ -43,7 +43,7 @@
             </div>
             <div>
               <label class="sc-label">Target status</label>
-              <select name="target_status" class="sc-select w-full">
+              <select id="target-status" name="target_status" class="sc-select w-full">
                 <option value="READY_FOR_PROCESSING">Ready for processing</option>
                 <option value="FAILED">Failed</option>
                 <option value="PROCESSED_BUT_NEED_TO_VALIDATE">Needs validation</option>
@@ -52,6 +52,10 @@
             <div>
               <label class="sc-label">Timezone</label>
               <select id="timezone-select" name="timezone" class="sc-select w-full"></select>
+            </div>
+            <div id="failure-cutoff-field" class="hidden">
+              <label class="sc-label">Failure cutoff (hours)</label>
+              <input id="failure-cutoff-hours" name="failure_cutoff_hours" type="number" min="1" value="30" class="sc-input w-full">
             </div>
           </div>
 
@@ -79,6 +83,7 @@
               <th>Name</th>
               <th>Frequency</th>
               <th>Target status</th>
+              <th>Failure cutoff (hrs)</th>
               <th>Occurrences</th>
               <th>Next run</th>
               <th>Last run</th>
@@ -103,6 +108,18 @@
     const formError = document.getElementById('form-error');
     const schedulerRows = document.getElementById('scheduler-rows');
     const timezoneSelect = document.getElementById('timezone-select');
+    const targetStatusSelect = document.getElementById('target-status');
+    const failureCutoffField = document.getElementById('failure-cutoff-field');
+    const failureCutoffInput = document.getElementById('failure-cutoff-hours');
+
+    // Failure cutoff only means anything for a FAILED-target scheduler
+    // (see schedulers.py's docstring) — hide/show the same way
+    // occurrence rows hide/show their WEEK/MONTH-only fields.
+    function refreshFailureCutoffVisibility() {
+      failureCutoffField.classList.toggle('hidden', targetStatusSelect.value !== 'FAILED');
+    }
+    targetStatusSelect.addEventListener('change', refreshFailureCutoffVisibility);
+    refreshFailureCutoffVisibility();
 
     // Populates the timezone dropdown from the backend's IANA-derived
     // US list, then auto-selects whatever the browser reports as the
@@ -224,6 +241,11 @@
           <td class="font-medium">${scheduler.name}</td>
           <td style="color: hsl(var(--muted-foreground));">${frequencySummary(scheduler)}</td>
           <td style="color: hsl(var(--muted-foreground));">${scheduler.target_status}</td>
+          <td>${
+            scheduler.target_status === 'FAILED'
+              ? `<input type="number" min="1" class="sc-input w-20 failure-cutoff-cell" value="${scheduler.failure_cutoff_hours ?? ''}" placeholder="none">`
+              : '<span style="color: hsl(var(--muted-foreground));">—</span>'
+          }</td>
           <td style="color: hsl(var(--muted-foreground));">${scheduler.occurrences.length}</td>
           <td style="color: hsl(var(--muted-foreground));">${fmtDateTime(scheduler.next_run_at)}</td>
           <td style="color: hsl(var(--muted-foreground));">${fmtDateTime(scheduler.last_run_at)}</td>
@@ -238,6 +260,18 @@
           });
           loadSchedulers();
         });
+        const cutoffCell = row.querySelector('.failure-cutoff-cell');
+        if (cutoffCell) {
+          cutoffCell.addEventListener('change', async (e) => {
+            const value = e.target.value ? parseInt(e.target.value, 10) : null;
+            await fetch(`/schedulers/${scheduler.id}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ failure_cutoff_hours: value }),
+            });
+            loadSchedulers();
+          });
+        }
         row.querySelector('.delete-btn').addEventListener('click', async () => {
           await fetch(`/schedulers/${scheduler.id}`, { method: 'DELETE' });
           loadSchedulers();
@@ -260,10 +294,13 @@
       const payload = {
         name: form.elements.namedItem('name').value,
         frequency_unit: frequencyUnitSelect.value,
-        target_status: form.elements.namedItem('target_status').value,
+        target_status: targetStatusSelect.value,
         timezone: form.elements.namedItem('timezone').value || 'UTC',
         occurrences: collectOccurrences(),
       };
+      if (targetStatusSelect.value === 'FAILED' && failureCutoffInput.value) {
+        payload.failure_cutoff_hours = parseInt(failureCutoffInput.value, 10);
+      }
       const resp = await fetch('/schedulers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -276,6 +313,7 @@
         return;
       }
       form.reset();
+      refreshFailureCutoffVisibility();
       const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (detected && Array.from(timezoneSelect.options).some((o) => o.value === detected)) {
         timezoneSelect.value = detected;
