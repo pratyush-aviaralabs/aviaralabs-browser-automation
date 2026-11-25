@@ -67,6 +67,11 @@ async def loading_js():
     return _no_cache_file(STATIC_DIR / "loading.js", "application/javascript")
 
 
+@app.get("/aviara-relay-logo.avif")
+async def relay_logo():
+    return _no_cache_file(STATIC_DIR / "aviara-relay-logo.avif", "image/avif")
+
+
 def _invoice_to_dict(invoice: Invoice) -> dict:
     return {
         "id": invoice.id,
@@ -137,11 +142,16 @@ async def _safe_send(ws: WebSocket, payload: dict) -> None:
 
 
 @app.get("/")
+async def landing_page():
+    return _no_cache_file(STATIC_DIR / "aviara_browserops_landing_v2.html", "text/html")
+
+
+@app.get("/app-relay")
 async def index():
     return _no_cache_file(STATIC_DIR / "index.html", "text/html")
 
 
-@app.get("/invoices.html")
+@app.get("/app-relay/invoices.html")
 async def invoices_page():
     return _no_cache_file(STATIC_DIR / "invoices.html", "text/html")
 
@@ -311,12 +321,12 @@ async def get_invoice(invoice_id: int):
     return _invoice_to_dict(invoice)
 
 
-@app.get("/workflow-runs.html")
+@app.get("/app-relay/workflow-runs.html")
 async def workflow_runs_page():
     return _no_cache_file(STATIC_DIR / "workflow_runs.html", "text/html")
 
 
-@app.get("/schedulers.html")
+@app.get("/app-relay/schedulers.html")
 async def schedulers_page():
     return _no_cache_file(STATIC_DIR / "schedulers.html", "text/html")
 
