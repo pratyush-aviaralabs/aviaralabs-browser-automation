@@ -72,6 +72,11 @@ async def relay_logo():
     return _no_cache_file(STATIC_DIR / "aviara-relay-logo.avif", "image/avif")
 
 
+@app.get("/aviara-relay-light-logo.avif")
+async def relay_logo_light():
+    return _no_cache_file(STATIC_DIR / "aviara-relay-light-logo.avif", "image/avif")
+
+
 def _invoice_to_dict(invoice: Invoice) -> dict:
     return {
         "id": invoice.id,
