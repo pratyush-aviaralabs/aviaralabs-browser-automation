@@ -48,18 +48,35 @@
         <span id="bulk-run-result" class="hidden text-xs" style="color: hsl(var(--muted-foreground));"></span>
       </div>
 
+      <div class="flex items-center gap-3">
+        <input id="search-input" type="search" placeholder="Search invoice #, vendor, VIN, stock #..." class="sc-input w-72">
+        <select id="status-filter" class="sc-select">
+          <option value="">All statuses</option>
+          <option value="RECEIVED">Received</option>
+          <option value="INGESTING">Ingesting</option>
+          <option value="READY_FOR_PROCESSING">Ready for processing</option>
+          <option value="QUEUED">Queued</option>
+          <option value="RUNNING">Running</option>
+          <option value="PROCESSED">Processed</option>
+          <option value="PROCESSED_BUT_NEED_TO_VALIDATE">Needs validation</option>
+          <option value="FAILED">Failed</option>
+          <option value="FAILED_DATA_STORAGE">Failed (data storage)</option>
+          <option value="FAILED_FILE_STORAGE">Failed (file storage)</option>
+        </select>
+      </div>
+
       <div class="sc-card sc-table-wrap">
         <table>
           <thead>
             <tr>
               <th class="w-8"><input id="select-all" type="checkbox"></th>
-              <th>Invoice #</th>
-              <th>Vendor</th>
+              <th data-sort-by="invoice_number" style="cursor: pointer;">Invoice #</th>
+              <th data-sort-by="vendor_name" style="cursor: pointer;">Vendor</th>
               <th>VIN / Stock</th>
               <th>Category</th>
-              <th>Cost</th>
-              <th>Invoice Date</th>
-              <th>Status</th>
+              <th data-sort-by="grand_total" style="cursor: pointer;">Cost</th>
+              <th data-sort-by="invoice_date" style="cursor: pointer;">Invoice Date</th>
+              <th data-sort-by="status" style="cursor: pointer;">Status</th>
               <th></th>
             </tr>
           </thead>
@@ -92,6 +109,14 @@
   <script>
     let PAGE_SIZE = 50;
     let currentPage = 1;
+    // Search/filter/sort state — purely about what the table SHOWS.
+    // selectedInvoiceIds (below) is never touched by any of this, so
+    // changing a filter can never add/remove/reinterpret what "Run
+    // selected" actually submits.
+    let SEARCH_TERM = '';
+    let STATUS_FILTER = '';
+    let SORT_BY = 'invoice_date';
+    let SORT_DIR = 'desc';
 
     const rowsBody = document.getElementById('invoice-rows');
     const pageInfo = document.getElementById('page-info');
@@ -101,6 +126,9 @@
     const selectAllCheckbox = document.getElementById('select-all');
     const runSelectedBtn = document.getElementById('run-selected');
     const bulkRunResult = document.getElementById('bulk-run-result');
+    const searchInput = document.getElementById('search-input');
+    const statusFilter = document.getElementById('status-filter');
+    const sortableHeaders = document.querySelectorAll('th[data-sort-by]');
     let currentPageItems = [];
 
     const NOT_QUEUEABLE_STATUSES = new Set(['QUEUED', 'RUNNING']);
@@ -204,9 +232,28 @@
       runSelectedBtn.disabled = selectedInvoiceIds.size === 0;
     }
 
+    function invoicesQueryString(page) {
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: String(PAGE_SIZE),
+        sort_by: SORT_BY,
+        sort_dir: SORT_DIR,
+      });
+      if (SEARCH_TERM) params.set('search', SEARCH_TERM);
+      if (STATUS_FILTER) params.set('status', STATUS_FILTER);
+      return params.toString();
+    }
+
+    function updateSortIndicators() {
+      for (const th of sortableHeaders) {
+        const label = th.textContent.replace(/ [▲▼]$/, '');
+        th.textContent = th.dataset.sortBy === SORT_BY ? `${label} ${SORT_DIR === 'asc' ? '▲' : '▼'}` : label;
+      }
+    }
+
     async function loadPage(page) {
       const stopLoading = showTableLoading(rowsBody, 9);
-      const resp = await fetch(`/invoices?page=${page}&page_size=${PAGE_SIZE}`);
+      const resp = await fetch(`/invoices?${invoicesQueryString(page)}`);
       const data = await resp.json();
       stopLoading();
       currentPage = data.page;
@@ -223,6 +270,38 @@
       PAGE_SIZE = parseInt(pageSizeSelect.value, 10) || 50;
       loadPage(1);
     });
+
+    // Debounced — avoids firing a request on every keystroke. Resets
+    // to page 1 since the result set changes; never touches
+    // selectedInvoiceIds, so an in-progress selection survives a
+    // search exactly as it already survives pagination today.
+    let searchDebounceTimer = null;
+    searchInput.addEventListener('input', () => {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => {
+        SEARCH_TERM = searchInput.value.trim();
+        loadPage(1);
+      }, 300);
+    });
+
+    statusFilter.addEventListener('change', () => {
+      STATUS_FILTER = statusFilter.value;
+      loadPage(1);
+    });
+
+    for (const th of sortableHeaders) {
+      th.addEventListener('click', () => {
+        const sortBy = th.dataset.sortBy;
+        if (SORT_BY === sortBy) {
+          SORT_DIR = SORT_DIR === 'asc' ? 'desc' : 'asc';
+        } else {
+          SORT_BY = sortBy;
+          SORT_DIR = 'asc';
+        }
+        updateSortIndicators();
+        loadPage(1);
+      });
+    }
 
     selectAllCheckbox.addEventListener('change', () => {
       for (const invoice of currentPageItems) {
@@ -272,6 +351,7 @@
       setTimeout(() => { copyWebhookUrlBtn.textContent = 'Copy'; }, 1500);
     });
 
+    updateSortIndicators();
     loadPage(1);
   </script>
 </body>

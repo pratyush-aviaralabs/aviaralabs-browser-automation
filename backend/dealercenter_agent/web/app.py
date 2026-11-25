@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from ..config import DBConfig, StorageConfig
 from ..db.engine import get_session_factory
@@ -146,17 +146,56 @@ async def invoices_page():
     return _no_cache_file(STATIC_DIR / "invoices.html", "text/html")
 
 
+# Allow-listed, not interpolated directly into SQL — the UI's sort
+# dropdown/column-header clicks send sort_by as a plain string, so this
+# mapping is what keeps that from ever becoming an arbitrary-column
+# (or injection) risk.
+_INVOICE_SORT_COLUMNS = {
+    "invoice_date": Invoice.invoice_date,
+    "invoice_number": Invoice.invoice_number,
+    "vendor_name": Invoice.vendor_name,
+    "grand_total": Invoice.grand_total,
+    "status": Invoice.status,
+}
+
+
 @app.get("/invoices")
-async def list_invoices(page: int = 1, page_size: int = 10):
+async def list_invoices(
+    page: int = 1,
+    page_size: int = 10,
+    search: str | None = None,
+    status: str | None = None,
+    sort_by: str = "invoice_date",
+    sort_dir: str = "desc",
+):
     page = max(page, 1)
     page_size = min(max(page_size, 1), 100)
+    sort_column = _INVOICE_SORT_COLUMNS.get(sort_by, Invoice.invoice_date)
+    order = sort_column.asc() if sort_dir == "asc" else sort_column.desc()
+
     with _SESSION_FACTORY() as session:
-        total = session.scalar(select(func.count()).select_from(Invoice))
+        query = select(Invoice)
+        count_query = select(func.count()).select_from(Invoice)
+        if status:
+            query = query.where(Invoice.status == status)
+            count_query = count_query.where(Invoice.status == status)
+        if search:
+            like = f"%{search}%"
+            # Search, not filter — this doesn't affect which invoices are
+            # selectable/queueable (that's NOT_QUEUEABLE_STATUSES, applied
+            # per-row in the UI regardless of what's currently searched/
+            # filtered/sorted) — only which rows the table shows.
+            condition = or_(
+                Invoice.invoice_number.ilike(like),
+                Invoice.vendor_name.ilike(like),
+                Invoice.vin.ilike(like),
+                Invoice.stock_number.ilike(like),
+            )
+            query = query.where(condition)
+            count_query = count_query.where(condition)
+        total = session.scalar(count_query)
         rows = session.scalars(
-            select(Invoice)
-            .order_by(Invoice.invoice_date.desc(), Invoice.id.desc())
-            .offset((page - 1) * page_size)
-            .limit(page_size)
+            query.order_by(order, Invoice.id.desc()).offset((page - 1) * page_size).limit(page_size)
         ).all()
     return {
         "items": [_invoice_to_dict(row) for row in rows],
@@ -282,17 +321,44 @@ async def schedulers_page():
     return _no_cache_file(STATIC_DIR / "schedulers.html", "text/html")
 
 
+# Same allow-list reasoning as _INVOICE_SORT_COLUMNS.
+_WORKFLOW_RUN_SORT_COLUMNS = {
+    "started_at": WorkflowRun.started_at,
+    "finished_at": WorkflowRun.finished_at,
+    "status": WorkflowRun.status,
+}
+
+
 @app.get("/workflow-runs")
-async def list_workflow_runs(page: int = 1, page_size: int = 10):
+async def list_workflow_runs(
+    page: int = 1,
+    page_size: int = 10,
+    search: str | None = None,
+    status: str | None = None,
+    sort_by: str = "started_at",
+    sort_dir: str = "desc",
+):
     page = max(page, 1)
     page_size = min(max(page_size, 1), 100)
+    sort_column = _WORKFLOW_RUN_SORT_COLUMNS.get(sort_by, WorkflowRun.started_at)
+    order = sort_column.asc() if sort_dir == "asc" else sort_column.desc()
+
     with _SESSION_FACTORY() as session:
-        total = session.scalar(select(func.count()).select_from(WorkflowRun))
+        query = select(WorkflowRun)
+        count_query = select(func.count()).select_from(WorkflowRun)
+        if status:
+            query = query.where(WorkflowRun.status == status)
+            count_query = count_query.where(WorkflowRun.status == status)
+        if search:
+            # WorkflowRun has no invoice_number of its own — resolve
+            # matching invoice ids first, same as how the rest of this
+            # endpoint already looks invoices up per-row below.
+            matching_invoice_ids = select(Invoice.id).where(Invoice.invoice_number.ilike(f"%{search}%"))
+            query = query.where(WorkflowRun.invoice_id.in_(matching_invoice_ids))
+            count_query = count_query.where(WorkflowRun.invoice_id.in_(matching_invoice_ids))
+        total = session.scalar(count_query)
         rows = session.scalars(
-            select(WorkflowRun)
-            .order_by(WorkflowRun.started_at.desc(), WorkflowRun.id.desc())
-            .offset((page - 1) * page_size)
-            .limit(page_size)
+            query.order_by(order, WorkflowRun.id.desc()).offset((page - 1) * page_size).limit(page_size)
         ).all()
         items = []
         for run in rows:

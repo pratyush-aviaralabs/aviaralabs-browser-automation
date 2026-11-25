@@ -23,15 +23,26 @@
         <div class="sc-page-subtitle">History of automation runs and their step-by-step traces.</div>
       </div>
 
+      <div class="flex items-center gap-3">
+        <input id="search-input" type="search" placeholder="Search invoice #..." class="sc-input w-72">
+        <select id="status-filter" class="sc-select">
+          <option value="">All statuses</option>
+          <option value="pending">Pending</option>
+          <option value="running">Running</option>
+          <option value="success">Success</option>
+          <option value="failed">Failed</option>
+        </select>
+      </div>
+
       <div class="sc-card sc-table-wrap">
         <table>
           <thead>
             <tr>
               <th>Invoice #</th>
               <th>Workflow</th>
-              <th>Status</th>
-              <th>Started</th>
-              <th>Finished</th>
+              <th data-sort-by="status" style="cursor: pointer;">Status</th>
+              <th data-sort-by="started_at" style="cursor: pointer;">Started</th>
+              <th data-sort-by="finished_at" style="cursor: pointer;">Finished</th>
               <th></th>
             </tr>
           </thead>
@@ -88,6 +99,10 @@
   <script>
     let PAGE_SIZE = 5;
     let currentPage = 1;
+    let SEARCH_TERM = '';
+    let STATUS_FILTER = '';
+    let SORT_BY = 'started_at';
+    let SORT_DIR = 'desc';
 
     const runRows = document.getElementById('run-rows');
     const pageInfo = document.getElementById('page-info');
@@ -99,6 +114,9 @@
     const detailInvoiceNumber = document.getElementById('detail-invoice-number');
     const stepRows = document.getElementById('step-rows');
     const closeDetailBtn = document.getElementById('close-detail');
+    const searchInput = document.getElementById('search-input');
+    const statusFilter = document.getElementById('status-filter');
+    const sortableHeaders = document.querySelectorAll('th[data-sort-by]');
 
     const STATUS_BADGE = {
       success: 'sc-badge-success',
@@ -150,9 +168,28 @@
       }
     }
 
+    function workflowRunsQueryString(page) {
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: String(PAGE_SIZE),
+        sort_by: SORT_BY,
+        sort_dir: SORT_DIR,
+      });
+      if (SEARCH_TERM) params.set('search', SEARCH_TERM);
+      if (STATUS_FILTER) params.set('status', STATUS_FILTER);
+      return params.toString();
+    }
+
+    function updateSortIndicators() {
+      for (const th of sortableHeaders) {
+        const label = th.textContent.replace(/ [▲▼]$/, '');
+        th.textContent = th.dataset.sortBy === SORT_BY ? `${label} ${SORT_DIR === 'asc' ? '▲' : '▼'}` : label;
+      }
+    }
+
     async function loadPage(page) {
       const stopLoading = showTableLoading(runRows, 6);
-      const resp = await fetch(`/workflow-runs?page=${page}&page_size=${PAGE_SIZE}`);
+      const resp = await fetch(`/workflow-runs?${workflowRunsQueryString(page)}`);
       const data = await resp.json();
       stopLoading();
       currentPage = data.page;
@@ -197,10 +234,39 @@
       loadPage(1);
     });
 
+    let searchDebounceTimer = null;
+    searchInput.addEventListener('input', () => {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => {
+        SEARCH_TERM = searchInput.value.trim();
+        loadPage(1);
+      }, 300);
+    });
+
+    statusFilter.addEventListener('change', () => {
+      STATUS_FILTER = statusFilter.value;
+      loadPage(1);
+    });
+
+    for (const th of sortableHeaders) {
+      th.addEventListener('click', () => {
+        const sortBy = th.dataset.sortBy;
+        if (SORT_BY === sortBy) {
+          SORT_DIR = SORT_DIR === 'asc' ? 'desc' : 'asc';
+        } else {
+          SORT_BY = sortBy;
+          SORT_DIR = 'asc';
+        }
+        updateSortIndicators();
+        loadPage(1);
+      });
+    }
+
     closeDetailBtn.addEventListener('click', () => detailPanel.classList.add('hidden'));
     prevBtn.addEventListener('click', () => loadPage(currentPage - 1));
     nextBtn.addEventListener('click', () => loadPage(currentPage + 1));
 
+    updateSortIndicators();
     loadPage(1);
   </script>
 </body>
