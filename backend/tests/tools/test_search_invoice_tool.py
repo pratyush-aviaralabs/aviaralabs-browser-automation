@@ -135,7 +135,7 @@ def test_search_falls_back_to_customer_name_when_po_number_also_finds_nothing(
 def test_search_fails_distinctly_on_no_match(fake_driver_no_matches):
     with pytest.raises(StepFailure) as exc:
         SearchInvoiceTool().run(fake_driver_no_matches, vin="ZZZZZZ", stock_number=None)
-    assert exc.value.reason == "not found in inventory"
+    assert exc.value.reason == "not found in inventory or deal"
 
 
 def test_search_fails_distinctly_on_ambiguous_match(fake_driver_two_inventory_matches):
@@ -146,7 +146,37 @@ def test_search_fails_distinctly_on_ambiguous_match(fake_driver_two_inventory_ma
     assert "ambiguous" in exc.value.reason
 
 
+def test_search_ambiguous_message_names_both_categories_when_both_are_ambiguous(
+    fake_driver_two_inventory_and_two_deal_matches,
+):
+    with pytest.raises(StepFailure) as exc:
+        SearchInvoiceTool().run(
+            fake_driver_two_inventory_and_two_deal_matches, vin="1FTFW1E81NFAG16336", stock_number=None
+        )
+    assert "2 Inventory" in exc.value.reason
+    assert "2 Deal" in exc.value.reason
+
+
+def test_search_ignores_customer_rows_and_still_resolves_the_real_deal_match(
+    fake_driver_customer_rows_and_one_deal_match,
+):
+    """Confirmed required (2026-11-25) — reproduces the exact live bug
+    for query "21762": 3 Customer rows must NOT be miscounted as
+    Inventory. The single real Deal match should succeed normally."""
+    result = SearchInvoiceTool().run(
+        fake_driver_customer_rows_and_one_deal_match, vin=None, stock_number=None, po_number="21762"
+    )
+    assert result.status == ToolStatus.SUCCESS
+    assert result.data["match_type"] == "deal"
+
+
+def test_search_reports_not_found_when_only_customer_rows_match(fake_driver_only_customer_rows):
+    with pytest.raises(StepFailure) as exc:
+        SearchInvoiceTool().run(fake_driver_only_customer_rows, vin=None, stock_number=None, po_number="21762")
+    assert exc.value.reason == "not found in inventory or deal"
+
+
 def test_search_raises_when_no_search_key_given(fake_driver_no_matches):
     with pytest.raises(StepFailure) as exc:
         SearchInvoiceTool().run(fake_driver_no_matches, vin=None, stock_number=None)
-    assert exc.value.reason == "not found in inventory"
+    assert exc.value.reason == "not found in inventory or deal"

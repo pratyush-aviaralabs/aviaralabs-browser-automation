@@ -268,6 +268,52 @@ def fake_driver_two_inventory_matches() -> FakeBrowserDriver:
     return driver
 
 
+@pytest.fixture
+def fake_driver_two_inventory_and_two_deal_matches() -> FakeBrowserDriver:
+    """Both categories ambiguous at once — the failure message must
+    name both, not just whichever check runs first."""
+    driver = FakeBrowserDriver()
+    driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
+        "row one",
+        "row two",
+        "Deal #: 1 ...",
+        "Deal #: 2 ...",
+    ]
+    return driver
+
+
+@pytest.fixture
+def fake_driver_customer_rows_and_one_deal_match() -> FakeBrowserDriver:
+    """Confirmed live (2026-11-25), reproduced for query "21762": 3
+    Customer rows + 1 Deal row, 0 real Inventory rows. Before the
+    Customer-row fix, the 3 Customer rows were miscounted as Inventory,
+    raising a false "ambiguous match: 3 Inventory rows" — this fixture
+    proves the real, single Deal match now succeeds instead."""
+    driver = FakeBrowserDriver()
+    driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
+        "ERIN PARIS\nLast 4 SSN:\nStatus: Working Deal\nHome: 2176225223\nCell: 2176225223\nWork:",
+        "GARRETT CAMPBELL\nLast 4 SSN:\nStatus: Lost\nHome: 2176213650\nCell: 2176213650\nWork:",
+        "ERIN PARIS\nLast 4 SSN:\nStatus: Lost\nHome: 2176225223\nCell: 2176225223\nWork:",
+        "Deal #: 16232\n2022 TOYOTA RAV4\nLast 6 VIN: 255126\nJEANETTE OSTRAND\n236 W 9TH ST\n"
+        "Co-Buyer: JEFFREY OSTRAND\nStatus: Sold - Contract in Transit\nDeal Date: 11/12/2026",
+    ]
+    driver.on_wait_visible = lambda sel, t: True
+    return driver
+
+
+@pytest.fixture
+def fake_driver_only_customer_rows() -> FakeBrowserDriver:
+    """All 3 rows are Customer — no real Inventory or Deal match, so
+    this must report "not found", not "ambiguous"."""
+    driver = FakeBrowserDriver()
+    driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
+        "ERIN PARIS\nLast 4 SSN:\nStatus: Working Deal\nHome: 2176225223\nCell: 2176225223\nWork:",
+        "GARRETT CAMPBELL\nLast 4 SSN:\nStatus: Lost\nHome: 2176213650\nCell: 2176213650\nWork:",
+        "ERIN PARIS\nLast 4 SSN:\nStatus: Lost\nHome: 2176225223\nCell: 2176225223\nWork:",
+    ]
+    return driver
+
+
 def _vendor_dialog_driver(results_by_query) -> FakeBrowserDriver:
     """Models the real dialog end to end:
     - The FIRST read (before typing anything) sees the unfiltered
