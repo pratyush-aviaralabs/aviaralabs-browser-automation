@@ -201,7 +201,16 @@ class SearchInvoiceTool(Tool):
             # present for this same query, still take the Inventory path
             # — don't hold/escalate. also_matched_deal records that for
             # anyone auditing the run; it doesn't change the click path.
-            driver.click(SEARCH_RESULT_ROW_SELECTOR)
+            #
+            # click_nth, NOT click — confirmed required (2026-11-26):
+            # SEARCH_RESULT_ROW_SELECTOR matches every row in the
+            # dropdown (Inventory, Customer, AND Deal alike). Plain
+            # click()'s .first lands on whichever row happens to render
+            # earliest in the DOM — NOT necessarily this one — once
+            # Customer rows are in the mix (they render before Deal/
+            # Inventory sections). Click the SPECIFIC row this
+            # classification identified, by its real index in all_rows.
+            driver.click_nth(SEARCH_RESULT_ROW_SELECTOR, all_rows.index(inventory_rows[0]))
             if not driver.wait_visible(VEHICLE_DETAIL_LOADED_SELECTOR, timeout_ms=15000):
                 raise StepFailure(
                     self.name, "clicked Inventory match but vehicle detail page did not load"
@@ -217,7 +226,11 @@ class SearchInvoiceTool(Tool):
             )
 
         if len(deal_rows) == 1:
-            driver.click(SEARCH_RESULT_ROW_SELECTOR)
+            # click_nth, NOT click — same reasoning as the Inventory
+            # path above: click the specific row this classification
+            # identified as the Deal match, not just whatever renders
+            # first for the shared selector.
+            driver.click_nth(SEARCH_RESULT_ROW_SELECTOR, all_rows.index(deal_rows[0]))
             if not driver.wait_visible(DEAL_DETAILS_MODAL_SELECTOR, timeout_ms=15000):
                 raise StepFailure(self.name, "clicked Deal match but Deal Details modal did not open")
             # force_click, not click — confirmed live (2026-11-18): the

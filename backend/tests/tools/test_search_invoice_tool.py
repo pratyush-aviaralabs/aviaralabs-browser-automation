@@ -18,6 +18,7 @@ def test_search_finds_single_inventory_match_and_clicks_into_it(fake_driver_one_
     assert result.data["match_type"] == "inventory"
     assert fake_driver_one_inventory_match.filled[SEARCH_BOX_SELECTOR] == "G16336"
     assert SEARCH_RESULT_ROW_SELECTOR in fake_driver_one_inventory_match.clicks
+    assert fake_driver_one_inventory_match.click_nth_calls == [(SEARCH_RESULT_ROW_SELECTOR, 0)]
 
 
 def test_search_waits_for_dropdown_before_reading_it(fake_driver_dropdown_renders_late):
@@ -42,6 +43,7 @@ def test_search_finds_single_deal_match_and_clicks_through_to_edit_vehicle(fake_
     assert result.status == ToolStatus.SUCCESS
     assert result.data["match_type"] == "deal"
     assert SEARCH_RESULT_ROW_SELECTOR in fake_driver_only_deal_match.clicks
+    assert fake_driver_only_deal_match.click_nth_calls == [(SEARCH_RESULT_ROW_SELECTOR, 0)]
     # Confirmed live (2026-11-18): the ENTIRE Edit Vehicle surface
     # (Cost Adds, vendor search, Save Confirmation) is nested TWO
     # iframe levels deep, not just its own title text — every
@@ -89,6 +91,10 @@ def test_search_takes_inventory_path_when_both_inventory_and_deal_match(
     assert result.data["match_type"] == "inventory"
     assert result.data["also_matched_deal"] == "Deal #: 16228 ... Last 6 VIN: G16336"
     assert SEARCH_RESULT_ROW_SELECTOR in driver.clicks
+    # The Inventory row is at index 0 in this fixture (Deal is index 1)
+    # — confirms the Inventory row itself was clicked, not just
+    # whichever row happens to be .first for the shared selector.
+    assert driver.click_nth_calls == [(SEARCH_RESULT_ROW_SELECTOR, 0)]
 
 
 def test_search_falls_back_to_stock_number_when_vin_tier_finds_nothing(
@@ -162,12 +168,22 @@ def test_search_ignores_customer_rows_and_still_resolves_the_real_deal_match(
 ):
     """Confirmed required (2026-11-25) — reproduces the exact live bug
     for query "21762": 3 Customer rows must NOT be miscounted as
-    Inventory. The single real Deal match should succeed normally."""
-    result = SearchInvoiceTool().run(
-        fake_driver_customer_rows_and_one_deal_match, vin=None, stock_number=None, po_number="21762"
-    )
+    Inventory. The single real Deal match should succeed normally.
+
+    Also pins the follow-up bug found live (2026-11-26): with the 3
+    Customer rows at indices 0-2 and the real Deal row at index 3,
+    click()'s plain .first on the shared row selector would always hit
+    a Customer row instead — exactly what happened in production
+    (landed on "Erin Paris" 's customer page, not the Deal). Asserting
+    the exact clicked index is what actually proves this is fixed;
+    checking only match_type/status would have passed even with the
+    old buggy click(), since this fake driver doesn't care which
+    index was clicked — only click_nth_calls does."""
+    driver = fake_driver_customer_rows_and_one_deal_match
+    result = SearchInvoiceTool().run(driver, vin=None, stock_number=None, po_number="21762")
     assert result.status == ToolStatus.SUCCESS
     assert result.data["match_type"] == "deal"
+    assert driver.click_nth_calls == [(SEARCH_RESULT_ROW_SELECTOR, 3)]
 
 
 def test_search_reports_not_found_when_only_customer_rows_match(fake_driver_only_customer_rows):
