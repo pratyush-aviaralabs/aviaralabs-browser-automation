@@ -34,7 +34,7 @@
       <div class="flex-1 h-px" style="background: hsl(var(--border));"></div>
     </div>
 
-    <a href="/auth/google/authorize" class="sc-btn sc-btn-outline w-full text-center">Sign in with Google</a>
+    <button type="button" id="google-signin" class="sc-btn sc-btn-outline w-full">Sign in with Google</button>
   </div>
 
   <script>
@@ -64,6 +64,15 @@
       const data = await response.json();
       localStorage.setItem("auth_token", data.access_token);
       window.location.href = "/app-relay";
+    });
+
+    // fastapi-users' /authorize returns {"authorization_url": "..."} as
+    // JSON, not an HTTP redirect — a plain <a href> would just navigate
+    // to that JSON body instead of sending the browser to Google.
+    document.getElementById("google-signin").addEventListener("click", async () => {
+      const response = await fetch("/auth/google/authorize");
+      const data = await response.json();
+      window.location.href = data.authorization_url;
     });
   </script>
 </body>

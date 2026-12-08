@@ -102,6 +102,30 @@ def test_admin_cannot_update_a_superadmin(db_session):
         update_user(db_session, actor=admin, target_user_id=superadmin.id, is_active=False)
 
 
+def test_admin_cannot_promote_another_admin_to_superadmin(db_session):
+    org = _make_tenant(db_session)
+    admin = _make_user(db_session, role=ROLE_ADMIN, tenant_id=org.id, email="admin@test.com")
+    other_admin = _make_user(db_session, role=ROLE_ADMIN, tenant_id=org.id, email="other-admin@test.com")
+    with pytest.raises(PermissionDeniedError):
+        update_user(db_session, actor=admin, target_user_id=other_admin.id, role=ROLE_SUPERADMIN)
+
+
+def test_admin_cannot_promote_self_to_superadmin(db_session):
+    org = _make_tenant(db_session)
+    admin = _make_user(db_session, role=ROLE_ADMIN, tenant_id=org.id, email="admin@test.com")
+    with pytest.raises(PermissionDeniedError):
+        update_user(db_session, actor=admin, target_user_id=admin.id, role=ROLE_SUPERADMIN)
+
+
+def test_admin_cannot_move_a_user_to_another_org(db_session):
+    org_a = _make_tenant(db_session, name="Org A")
+    org_b = _make_tenant(db_session, name="Org B")
+    admin = _make_user(db_session, role=ROLE_ADMIN, tenant_id=org_a.id, email="admin@test.com")
+    other_admin = _make_user(db_session, role=ROLE_ADMIN, tenant_id=org_a.id, email="other-admin@test.com")
+    with pytest.raises(PermissionDeniedError):
+        update_user(db_session, actor=admin, target_user_id=other_admin.id, tenant_id=org_b.id)
+
+
 def test_admin_cannot_delete_a_superadmin(db_session):
     org = _make_tenant(db_session)
     admin = _make_user(db_session, role=ROLE_ADMIN, tenant_id=org.id, email="admin@test.com")

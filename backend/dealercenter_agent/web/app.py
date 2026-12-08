@@ -587,7 +587,14 @@ async def _user_from_ws_token(token: str | None):
     async with auth_users_module._ASYNC_SESSION_FACTORY() as session:
         user_db = SQLAlchemyUserDatabase(session, auth_users_module.User, oauth_account_table=auth_users_module.OAuthAccount)
         user_manager = UserManager(user_db)
-        return await user_from_token(token, user_manager)
+        user = await user_from_token(token, user_manager)
+        # read_token() has no notion of "active" (unlike
+        # current_active_user's HTTP-route equivalent) — without this,
+        # a deactivated user's still-unexpired JWT could keep driving a
+        # live browser session over this socket.
+        if user is not None and not user.is_active:
+            return None
+        return user
 
 
 @app.websocket("/ws/{run_id}")

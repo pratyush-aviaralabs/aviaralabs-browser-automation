@@ -81,6 +81,12 @@ def update_user(
 ) -> User:
     target = _load_target_and_check_access(session, actor=actor, target_user_id=target_user_id)
 
+    if actor.role == ROLE_ADMIN:
+        if role is not None and role != ROLE_ADMIN:
+            raise PermissionDeniedError("admin cannot promote a user to superadmin")
+        if tenant_id is not None and tenant_id != actor.tenant_id:
+            raise PermissionDeniedError("admin can only move users within their own organization")
+
     if target.role == ROLE_SUPERADMIN and role is not None and role != ROLE_SUPERADMIN:
         if _remaining_superadmin_count(session, excluding_user_id=target.id) == 0:
             raise LastSuperadminError("cannot demote the last remaining superadmin")

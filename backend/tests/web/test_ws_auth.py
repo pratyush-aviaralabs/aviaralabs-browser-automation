@@ -78,3 +78,22 @@ def test_ws_connect_with_invalid_token_is_rejected(client):
 def test_ws_connect_with_valid_token_is_accepted(client, db_session, valid_token_for_active_user):
     with client.websocket_connect(f"/ws/some-run-id?token={valid_token_for_active_user}"):
         pass  # no exception means the connection was accepted
+
+
+def test_ws_connect_with_token_for_deactivated_user_is_rejected(client, db_session):
+    user = User(
+        email="deactivated-ws-user@test.com", hashed_password="x", is_active=False,
+        is_superuser=False, is_verified=True, role=ROLE_SUPERADMIN, tenant_id=None,
+    )
+    db_session.add(user)
+    db_session.commit()
+    strategy = get_jwt_strategy()
+    token = generate_jwt(
+        {"sub": str(user.id), "aud": strategy.token_audience},
+        strategy.encode_key,
+        strategy.lifetime_seconds,
+        algorithm=strategy.algorithm,
+    )
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(f"/ws/some-run-id?token={token}"):
+            pass
