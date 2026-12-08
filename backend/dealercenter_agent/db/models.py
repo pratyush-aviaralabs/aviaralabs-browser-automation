@@ -5,6 +5,7 @@ SQLite (tests), Supabase/Postgres (dev), and MySQL (prod)."""
 
 from datetime import date, datetime, timezone
 
+from fastapi_users_db_sqlalchemy import SQLAlchemyBaseOAuthAccountTable, SQLAlchemyBaseUserTable
 from sqlalchemy import (
     Boolean,
     Date,
@@ -25,6 +26,13 @@ def _utcnow() -> datetime:
 
 class Base(DeclarativeBase):
     pass
+
+
+# Plain strings, not a DB enum — same reasoning as Scheduler.target_status
+# below: adding a role later is then a pure validation-layer change, zero
+# migration needed.
+ROLE_ADMIN = "admin"
+ROLE_SUPERADMIN = "superadmin"
 
 
 class Tenant(Base):
@@ -255,3 +263,29 @@ class SchedulerRun(Base):
     ran_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
     target_status: Mapped[str] = mapped_column(String(40))  # snapshot, in case it changes later
     invoice_ids_json: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class User(SQLAlchemyBaseUserTable[int], Base):
+    """email/hashed_password/is_active/is_superuser/is_verified come from
+    SQLAlchemyBaseUserTable. is_superuser is fastapi-users' own
+    bypass-its-permission-checks flag — NOT our RBAC; role is the
+    source of truth for that. tenant_id is NULL for superadmin (global)
+    and required (service-layer enforced, not DB-enforced, since the
+    column must stay nullable for superadmin) for admin."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    role: Mapped[str] = mapped_column(String(20))
+    tenant_id: Mapped[int | None] = mapped_column(ForeignKey("tenants.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
+class OAuthAccount(SQLAlchemyBaseOAuthAccountTable[int], Base):
+    """oauth_name/access_token/expires_at/refresh_token/account_id/
+    account_email come from SQLAlchemyBaseOAuthAccountTable."""
+
+    __tablename__ = "oauth_accounts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))

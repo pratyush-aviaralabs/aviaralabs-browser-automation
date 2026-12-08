@@ -8,8 +8,12 @@ from dealercenter_agent.db.models import (
     Base,
     Escalation,
     Invoice,
+    ROLE_ADMIN,
+    ROLE_SUPERADMIN,
     Tenant,
     ToolRun,
+    User,
+    OAuthAccount,
     Workflow,
     WorkflowRun,
     WorkflowStep,
@@ -26,6 +30,31 @@ def db_session():
     session = SessionFactory()
     yield session
     session.close()
+
+
+def test_user_round_trip_with_role_and_tenant(db_session):
+    tenant = Tenant(name="Tailgate")
+    db_session.add(tenant)
+    db_session.flush()
+    admin = User(
+        email="admin@example.com", hashed_password="x",
+        is_active=True, is_superuser=False, is_verified=True,
+        role=ROLE_ADMIN, tenant_id=tenant.id,
+    )
+    superadmin = User(
+        email="software@aviaralabs.com", hashed_password="x",
+        is_active=True, is_superuser=False, is_verified=True,
+        role=ROLE_SUPERADMIN, tenant_id=None,
+    )
+    db_session.add_all([admin, superadmin])
+    db_session.commit()
+
+    fetched_admin = db_session.get(User, admin.id)
+    fetched_superadmin = db_session.get(User, superadmin.id)
+    assert fetched_admin.role == ROLE_ADMIN
+    assert fetched_admin.tenant_id == tenant.id
+    assert fetched_superadmin.role == ROLE_SUPERADMIN
+    assert fetched_superadmin.tenant_id is None
 
 
 def test_invoice_round_trip_stores_full_vin(db_session):
