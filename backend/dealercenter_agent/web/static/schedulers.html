@@ -5,6 +5,7 @@
   <title>Browser Automation Agent — Schedulers</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="/theme.css">
+  <script src="/auth.js"></script>
   <script src="/loading.js"></script>
 </head>
 <body class="h-full">
@@ -15,6 +16,7 @@
       <a href="/app-relay/invoices.html" class="sc-sidebar-link"><span class="num">2</span> Invoices</a>
       <a href="/app-relay/workflow-runs.html" class="sc-sidebar-link"><span class="num">3</span> Workflow Runs</a>
       <a href="/app-relay/schedulers.html" class="sc-sidebar-link active"><span class="num">4</span> Schedulers</a>
+      <a href="#" onclick="logout(); return false;" class="sc-sidebar-link" style="margin-top:auto;">Log out</a>
     </aside>
 
     <main class="sc-main flex flex-col gap-5 h-full">
@@ -127,7 +129,7 @@
     // already in the US list (e.g. a non-US visitor), so the default
     // is always correct for whoever is filling out the form.
     async function initTimezoneSelect() {
-      const resp = await fetch('/timezones');
+      const resp = await authFetch('/timezones');
       const data = await resp.json();
       timezoneSelect.innerHTML = '';
       for (const tz of data.items) {
@@ -253,7 +255,7 @@
           <td><button class="delete-btn sc-btn sc-btn-destructive sc-btn-sm">Delete</button></td>
         `;
         row.querySelector('.toggle-active').addEventListener('change', async (e) => {
-          await fetch(`/schedulers/${scheduler.id}`, {
+          await authFetch(`/schedulers/${scheduler.id}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ is_active: e.target.checked }),
@@ -264,7 +266,7 @@
         if (cutoffCell) {
           cutoffCell.addEventListener('change', async (e) => {
             const value = e.target.value ? parseInt(e.target.value, 10) : null;
-            await fetch(`/schedulers/${scheduler.id}`, {
+            await authFetch(`/schedulers/${scheduler.id}`, {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ failure_cutoff_hours: value }),
@@ -273,7 +275,7 @@
           });
         }
         row.querySelector('.delete-btn').addEventListener('click', async () => {
-          await fetch(`/schedulers/${scheduler.id}`, { method: 'DELETE' });
+          await authFetch(`/schedulers/${scheduler.id}`, { method: 'DELETE' });
           loadSchedulers();
         });
         schedulerRows.appendChild(row);
@@ -282,7 +284,7 @@
 
     async function loadSchedulers() {
       const stopLoading = showTableLoading(schedulerRows, 8);
-      const resp = await fetch('/schedulers');
+      const resp = await authFetch('/schedulers');
       const data = await resp.json();
       stopLoading();
       renderSchedulers(data.items);
@@ -301,7 +303,7 @@
       if (targetStatusSelect.value === 'FAILED' && failureCutoffInput.value) {
         payload.failure_cutoff_hours = parseInt(failureCutoffInput.value, 10);
       }
-      const resp = await fetch('/schedulers', {
+      const resp = await authFetch('/schedulers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

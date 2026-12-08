@@ -5,6 +5,7 @@
   <title>Browser Automation Agent — Workflow Runs</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="/theme.css">
+  <script src="/auth.js"></script>
   <script src="/loading.js"></script>
 </head>
 <body class="h-full">
@@ -15,6 +16,7 @@
       <a href="/app-relay/invoices.html" class="sc-sidebar-link"><span class="num">2</span> Invoices</a>
       <a href="/app-relay/workflow-runs.html" class="sc-sidebar-link active"><span class="num">3</span> Workflow Runs</a>
       <a href="/app-relay/schedulers.html" class="sc-sidebar-link"><span class="num">4</span> Schedulers</a>
+      <a href="#" onclick="logout(); return false;" class="sc-sidebar-link" style="margin-top:auto;">Log out</a>
     </aside>
 
     <main class="sc-main flex flex-col gap-5 h-full">
@@ -189,7 +191,7 @@
 
     async function loadPage(page) {
       const stopLoading = showTableLoading(runRows, 6);
-      const resp = await fetch(`/workflow-runs?${workflowRunsQueryString(page)}`);
+      const resp = await authFetch(`/workflow-runs?${workflowRunsQueryString(page)}`);
       const data = await resp.json();
       stopLoading();
       currentPage = data.page;
@@ -204,7 +206,7 @@
       detailPanel.classList.remove('hidden');
       detailPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       const stopLoading = showTableLoading(stepRows, 6);
-      const resp = await fetch(`/workflow-runs/${runId}`);
+      const resp = await authFetch(`/workflow-runs/${runId}`);
       if (!resp.ok) {
         stopLoading();
         stepRows.innerHTML = '<tr><td colspan="6">Could not load this run\'s steps.</td></tr>';

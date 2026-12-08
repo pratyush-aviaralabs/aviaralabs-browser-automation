@@ -5,6 +5,7 @@
   <title>Browser Automation Agent — Invoices</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="/theme.css">
+  <script src="/auth.js"></script>
   <script src="/loading.js"></script>
 </head>
 <body class="h-full">
@@ -15,6 +16,7 @@
       <a href="/app-relay/invoices.html" class="sc-sidebar-link active"><span class="num">2</span> Invoices</a>
       <a href="/app-relay/workflow-runs.html" class="sc-sidebar-link"><span class="num">3</span> Workflow Runs</a>
       <a href="/app-relay/schedulers.html" class="sc-sidebar-link"><span class="num">4</span> Schedulers</a>
+      <a href="#" onclick="logout(); return false;" class="sc-sidebar-link" style="margin-top:auto;">Log out</a>
     </aside>
 
     <main class="sc-main flex flex-col gap-5 h-full">
@@ -213,7 +215,7 @@
       btn.disabled = true;
       btn.textContent = 'Syncing…';
       try {
-        const resp = await fetch(`/invoices/${invoiceId}/sync-callback`, { method: 'POST' });
+        const resp = await authFetch(`/invoices/${invoiceId}/sync-callback`, { method: 'POST' });
         const body = await resp.json().catch(() => ({}));
         btn.textContent = resp.ok ? 'Synced ✓' : 'Sync failed';
         btn.title = resp.ok ? `Sent status: ${body.status}` : (body.detail || 'Sync failed');
@@ -253,7 +255,7 @@
 
     async function loadPage(page) {
       const stopLoading = showTableLoading(rowsBody, 9);
-      const resp = await fetch(`/invoices?${invoicesQueryString(page)}`);
+      const resp = await authFetch(`/invoices?${invoicesQueryString(page)}`);
       const data = await resp.json();
       stopLoading();
       currentPage = data.page;
@@ -317,7 +319,7 @@
       if (selectedInvoiceIds.size === 0) return;
       runSelectedBtn.disabled = true;
       const ids = Array.from(selectedInvoiceIds);
-      const resp = await fetch('/invoices/bulk-run', {
+      const resp = await authFetch('/invoices/bulk-run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ invoice_ids: ids }),

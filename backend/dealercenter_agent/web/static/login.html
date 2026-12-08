@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en" class="h-full">
+
+<head>
+  <meta charset="utf-8">
+  <title>Sign in — Aviara Relay</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/theme.css">
+</head>
+
+<body class="h-full flex items-center justify-center">
+  <div class="sc-card p-6 w-full max-w-sm flex flex-col gap-4">
+    <div>
+      <div class="sc-page-title">Sign in</div>
+      <div class="sc-page-subtitle">Aviara Relay</div>
+    </div>
+
+    <form id="login-form" class="flex flex-col gap-3">
+      <div>
+        <label class="sc-label">Email</label>
+        <input name="email" type="email" required class="sc-input w-full" autocomplete="username">
+      </div>
+      <div>
+        <label class="sc-label">Password</label>
+        <input name="password" type="password" required class="sc-input w-full" autocomplete="current-password">
+      </div>
+      <div id="login-error" class="hidden text-sm" style="color: hsl(var(--destructive));"></div>
+      <button type="submit" class="sc-btn sc-btn-primary w-full">Sign in</button>
+    </form>
+
+    <div class="flex items-center gap-2 text-sm" style="color: hsl(var(--muted-foreground));">
+      <div class="flex-1 h-px" style="background: hsl(var(--border));"></div>
+      or
+      <div class="flex-1 h-px" style="background: hsl(var(--border));"></div>
+    </div>
+
+    <a href="/auth/google/authorize" class="sc-btn sc-btn-outline w-full text-center">Sign in with Google</a>
+  </div>
+
+  <script>
+    document.getElementById("login-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const errorEl = document.getElementById("login-error");
+      errorEl.classList.add("hidden");
+
+      const form = event.target;
+      const body = new URLSearchParams({
+        username: form.email.value,
+        password: form.password.value,
+      });
+
+      const response = await fetch("/auth/jwt/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body,
+      });
+
+      if (!response.ok) {
+        errorEl.textContent = "Incorrect email or password.";
+        errorEl.classList.remove("hidden");
+        return;
+      }
+
+      const data = await response.json();
+      localStorage.setItem("auth_token", data.access_token);
+      window.location.href = "/app-relay";
+    });
+  </script>
+</body>
+
+</html>

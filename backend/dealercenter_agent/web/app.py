@@ -80,6 +80,16 @@ async def loading_js():
     return _no_cache_file(STATIC_DIR / "loading.js", "application/javascript")
 
 
+@app.get("/auth.js")
+async def auth_js():
+    return _no_cache_file(STATIC_DIR / "auth.js", "application/javascript")
+
+
+@app.get("/login.html")
+async def login_page():
+    return _no_cache_file(STATIC_DIR / "login.html", "text/html")
+
+
 @app.get("/aviara-relay-logo.avif")
 async def relay_logo():
     return _no_cache_file(STATIC_DIR / "aviara-relay-logo.avif", "image/avif")
