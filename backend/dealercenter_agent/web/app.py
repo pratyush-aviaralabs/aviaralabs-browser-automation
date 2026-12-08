@@ -16,8 +16,11 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, Web
 from fastapi.responses import FileResponse
 from sqlalchemy import func, or_, select
 
-from ..auth.backend import current_active_user
-from ..auth.users import InvalidOAuthLoginError
+from fastapi_users_db_sqlalchemy import SQLAlchemyUserDatabase
+
+from ..auth import users as auth_users_module
+from ..auth.backend import current_active_user, user_from_token
+from ..auth.users import InvalidOAuthLoginError, UserManager
 from ..config import DBConfig, StorageConfig
 from ..db.engine import get_session_factory
 from ..db.models import Invoice, ToolRun, User, Workflow, WorkflowRun
@@ -562,8 +565,28 @@ async def start_login_refresh(user: User = Depends(current_active_user)):
     return {"run_id": run_id}
 
 
+async def _user_from_ws_token(token: str | None):
+    """Browsers can't attach a custom Authorization header to a
+    WebSocket upgrade request — the JWT travels as a query param
+    instead, validated here the same way current_active_user validates
+    it for HTTP routes. No Depends() resolution is available on a raw
+    WebSocket handler, so the UserManager chain is built by hand,
+    mirroring auth/users.py's get_user_db/get_user_manager."""
+    if not token:
+        return None
+    async with auth_users_module._ASYNC_SESSION_FACTORY() as session:
+        user_db = SQLAlchemyUserDatabase(session, auth_users_module.User, oauth_account_table=auth_users_module.OAuthAccount)
+        user_manager = UserManager(user_db)
+        return await user_from_token(token, user_manager)
+
+
 @app.websocket("/ws/{run_id}")
 async def ws_endpoint(websocket: WebSocket, run_id: str):
+    token = websocket.query_params.get("token")
+    user = await _user_from_ws_token(token)
+    if user is None:
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     state = RUNS.get(run_id)
     if state is None:
