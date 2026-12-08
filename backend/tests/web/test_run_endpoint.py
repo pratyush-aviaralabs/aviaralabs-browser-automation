@@ -8,6 +8,8 @@ import threading
 import pytest
 from fastapi.testclient import TestClient
 
+from dealercenter_agent.auth.backend import current_active_user
+from dealercenter_agent.db.models import ROLE_SUPERADMIN, User
 from dealercenter_agent.web import app as app_module
 
 FORM_FIELDS = {
@@ -37,7 +39,15 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(app_module, "StorageConfig", lambda: _FakeStorageConfig(tmp_path))
     monkeypatch.setattr(app_module, "threading", _FakeThreadingModule())
     app_module._ACTIVE_RUN_ID = None
+
+    active_user = User(
+        email="test-active-user@test.com", hashed_password="x", is_active=True,
+        is_superuser=False, is_verified=True, role=ROLE_SUPERADMIN, tenant_id=None,
+    )
+    app_module.app.dependency_overrides[current_active_user] = lambda: active_user
+
     yield TestClient(app_module.app)
+    app_module.app.dependency_overrides.clear()
     app_module._ACTIVE_RUN_ID = None
 
 

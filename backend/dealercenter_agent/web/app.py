@@ -12,24 +12,34 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from sqlalchemy import func, or_, select
 
+from ..auth.backend import current_active_user
+from ..auth.users import InvalidOAuthLoginError
 from ..config import DBConfig, StorageConfig
 from ..db.engine import get_session_factory
-from ..db.models import Invoice, ToolRun, Workflow, WorkflowRun
+from ..db.models import Invoice, ToolRun, User, Workflow, WorkflowRun
+from ..db.seed import seed_superadmin_and_tenant
 from ..ingestion import status as s
 from ..ingestion.callback import dealercenter_result_for_invoice, sync_dealercenter_result
 from ..queue.connection import get_invoice_ingestion_queue, get_workflow_run_queue
 from ..workflow.jobs import process_workflow_run
+from .auth import invalid_oauth_login_handler, router as auth_router
+from .organizations import router as organizations_router
 from .runner import MfaWaiter, run_inspector_session, run_login_refresh_session, run_pipeline
 from .schedulers import router as schedulers_router
+from .users import router as users_router
 from .webhooks import router as webhooks_router
 
 app = FastAPI()
 app.include_router(webhooks_router)
 app.include_router(schedulers_router)
+app.include_router(auth_router)
+app.include_router(users_router)
+app.include_router(organizations_router)
+app.add_exception_handler(InvalidOAuthLoginError, invalid_oauth_login_handler)
 
 STATIC_DIR = Path(__file__).parent / "static"
 _SESSION_FACTORY = get_session_factory(DBConfig())
@@ -128,6 +138,12 @@ async def _capture_loop() -> None:
     _MAIN_LOOP = asyncio.get_running_loop()
 
 
+@app.on_event("startup")
+def _seed_auth_data() -> None:
+    with _SESSION_FACTORY() as session:
+        seed_superadmin_and_tenant(session)
+
+
 def _broadcast(run_id: str, payload: dict) -> None:
     """Called from the pipeline's background thread — hops onto the main
     asyncio loop to actually send, since WebSocket.send_json is a
@@ -182,6 +198,7 @@ async def list_invoices(
     status: str | None = None,
     sort_by: str = "invoice_date",
     sort_dir: str = "desc",
+    user: User = Depends(current_active_user),
 ):
     page = max(page, 1)
     page_size = min(max(page_size, 1), 100)
@@ -234,7 +251,7 @@ async def list_invoices(
 # returns 422 without ever trying this route. Defining this one first
 # means literal "status-by-prefix" matches here first instead.
 @app.get("/invoices/status-by-prefix")
-def invoices_status_by_prefix(prefix: str):
+def invoices_status_by_prefix(prefix: str, user: User = Depends(current_active_user)):
     with _SESSION_FACTORY() as session:
         matches = select(Invoice).where(Invoice.invoice_number.like(f"{prefix}%"))
         total = session.scalar(select(func.count()).select_from(matches.subquery()))
@@ -250,12 +267,12 @@ def invoices_status_by_prefix(prefix: str):
 
 
 @app.get("/queue/status")
-def queue_status():
+def queue_status(user: User = Depends(current_active_user)):
     return {"depth": get_invoice_ingestion_queue().count}
 
 
 @app.get("/workflow-queue/status")
-def workflow_queue_status():
+def workflow_queue_status(user: User = Depends(current_active_user)):
     return {"depth": get_workflow_run_queue().count}
 
 
@@ -266,7 +283,7 @@ _NOT_QUEUEABLE_STATUSES = {s.QUEUED, s.RUNNING}
 
 
 @app.post("/invoices/bulk-run")
-def bulk_run_invoices(body: dict):
+def bulk_run_invoices(body: dict, user: User = Depends(current_active_user)):
     invoice_ids = body.get("invoice_ids") or []
     if not invoice_ids:
         raise HTTPException(422, "invoice_ids must not be empty")
@@ -294,7 +311,7 @@ def bulk_run_invoices(body: dict):
 
 
 @app.post("/invoices/{invoice_id}/sync-callback")
-def sync_invoice_callback(invoice_id: int):
+def sync_invoice_callback(invoice_id: int, user: User = Depends(current_active_user)):
     """Manual "Sync Aviara Connect" button — resends the invoice's
     CURRENT status to its callback_url on demand, for when the
     automated callback never arrived or the sender wants to re-confirm
@@ -318,7 +335,7 @@ def sync_invoice_callback(invoice_id: int):
 
 
 @app.get("/invoices/{invoice_id}")
-async def get_invoice(invoice_id: int):
+async def get_invoice(invoice_id: int, user: User = Depends(current_active_user)):
     with _SESSION_FACTORY() as session:
         invoice = session.get(Invoice, invoice_id)
     if invoice is None:
@@ -352,6 +369,7 @@ async def list_workflow_runs(
     status: str | None = None,
     sort_by: str = "started_at",
     sort_dir: str = "desc",
+    user: User = Depends(current_active_user),
 ):
     page = max(page, 1)
     page_size = min(max(page_size, 1), 100)
@@ -393,7 +411,7 @@ async def list_workflow_runs(
 
 
 @app.get("/workflow-runs/{run_id}")
-async def get_workflow_run(run_id: int):
+async def get_workflow_run(run_id: int, user: User = Depends(current_active_user)):
     with _SESSION_FACTORY() as session:
         run = session.get(WorkflowRun, run_id)
         if run is None:
@@ -442,6 +460,7 @@ async def start_run(
     # already downloaded by the ingestion job, so Run can use that
     # instead of making the user re-upload a copy of the same PDF.
     existing_pdf_path: str = Form(""),
+    user: User = Depends(current_active_user),
 ):
     global _ACTIVE_RUN_ID
     if _active_session_running():
@@ -497,7 +516,7 @@ async def start_run(
 
 
 @app.post("/inspect/start")
-async def start_inspector():
+async def start_inspector(user: User = Depends(current_active_user)):
     global _ACTIVE_RUN_ID
     if _active_session_running():
         raise HTTPException(409, "A session is already active — close it before starting another.")
@@ -519,7 +538,7 @@ async def start_inspector():
 
 
 @app.post("/login/refresh")
-async def start_login_refresh():
+async def start_login_refresh(user: User = Depends(current_active_user)):
     """Login-only, no interactive loop afterward — refreshes
     .auth_state.json with a human handling MFA live, so the headless
     workflow-run queue (which can't) has a valid session to load."""

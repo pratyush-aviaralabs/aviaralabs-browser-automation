@@ -14,12 +14,13 @@ make no sense as a recurring target."""
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 
+from ..auth.backend import current_active_user
 from ..config import DBConfig
 from ..db.engine import get_session_factory
-from ..db.models import Scheduler, SchedulerOccurrence, SchedulerRun, Tenant
+from ..db.models import Scheduler, SchedulerOccurrence, SchedulerRun, Tenant, User
 from ..ingestion import status as s
 from .webhooks import _get_or_create_default_tenant
 from ..scheduler.cron import FREQUENCY_UNITS
@@ -105,19 +106,19 @@ def _replace_occurrences(session, scheduler: Scheduler, occurrences: list[dict])
 
 
 @router.get("/timezones")
-def list_timezones():
+def list_timezones(user: User = Depends(current_active_user)):
     return {"items": [{"value": "UTC", "label": "UTC"}, *US_TIMEZONES]}
 
 
 @router.get("/schedulers")
-def list_schedulers():
+def list_schedulers(user: User = Depends(current_active_user)):
     with _SESSION_FACTORY() as session:
         schedulers = session.scalars(select(Scheduler).order_by(Scheduler.id)).all()
         return {"items": [_scheduler_to_dict(session, sc) for sc in schedulers]}
 
 
 @router.post("/schedulers")
-def create_scheduler(body: dict):
+def create_scheduler(body: dict, user: User = Depends(current_active_user)):
     _validate_scheduler_payload(body)
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -145,7 +146,7 @@ def create_scheduler(body: dict):
 
 
 @router.patch("/schedulers/{scheduler_id}")
-def update_scheduler(scheduler_id: int, body: dict):
+def update_scheduler(scheduler_id: int, body: dict, user: User = Depends(current_active_user)):
     with _SESSION_FACTORY() as session:
         scheduler = session.get(Scheduler, scheduler_id)
         if scheduler is None:
@@ -197,7 +198,7 @@ def update_scheduler(scheduler_id: int, body: dict):
 
 
 @router.delete("/schedulers/{scheduler_id}")
-def delete_scheduler(scheduler_id: int):
+def delete_scheduler(scheduler_id: int, user: User = Depends(current_active_user)):
     with _SESSION_FACTORY() as session:
         scheduler = session.get(Scheduler, scheduler_id)
         if scheduler is None:
@@ -210,7 +211,7 @@ def delete_scheduler(scheduler_id: int):
 
 
 @router.get("/schedulers/{scheduler_id}/runs")
-def list_scheduler_runs(scheduler_id: int, limit: int = 20):
+def list_scheduler_runs(scheduler_id: int, limit: int = 20, user: User = Depends(current_active_user)):
     with _SESSION_FACTORY() as session:
         if session.get(Scheduler, scheduler_id) is None:
             raise HTTPException(404, "scheduler not found")
