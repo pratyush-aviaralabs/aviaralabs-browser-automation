@@ -17,7 +17,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 def _utcnow() -> datetime:
@@ -279,6 +279,9 @@ class User(SQLAlchemyBaseUserTable[int], Base):
     role: Mapped[str] = mapped_column(String(20))
     tenant_id: Mapped[int | None] = mapped_column(ForeignKey("tenants.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    # Required by fastapi_users_db_sqlalchemy's SQLAlchemyUserDatabase —
+    # add_oauth_account() appends to this collection directly.
+    oauth_accounts: Mapped[list["OAuthAccount"]] = relationship("OAuthAccount", lazy="joined")
 
 
 class OAuthAccount(SQLAlchemyBaseOAuthAccountTable[int], Base):
