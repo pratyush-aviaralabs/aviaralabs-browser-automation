@@ -324,8 +324,19 @@
     }
 
     function wireSocket(run_id) {
+      // A WebSocket upgrade request can't carry a custom Authorization
+      // header — the JWT travels as a query param instead (see
+      // app.py's _user_from_ws_token), the same way Google's OAuth
+      // callback redirect has to deliver it. Without this, the server
+      // rejects the handshake with a 403 before ever accepting it —
+      // confirmed live (2026-12-09): every login/refresh's MFA code
+      // then has nowhere to arrive, leaving the session permanently
+      // "active" since the backend thread blocks forever waiting for a
+      // code that can never come over a socket that was never accepted.
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-      ws = new WebSocket(`${proto}://${location.host}/ws/${run_id}`);
+      const token = localStorage.getItem('auth_token');
+      const query = token ? `?token=${encodeURIComponent(token)}` : '';
+      ws = new WebSocket(`${proto}://${location.host}/ws/${run_id}${query}`);
       ws.onmessage = (event) => {
         const msg = JSON.parse(event.data);
         if (msg.type === 'log') {
