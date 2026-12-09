@@ -78,7 +78,12 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
-            version_table_schema=cfg.database_schema,
+            # `or None` — a falsy-but-not-None value (an unset env var
+            # reads as "", not None) makes Alembic treat the version
+            # table as schema-qualified anyway, producing a mismatch
+            # against the real unscoped alembic_version table and a
+            # DuplicateTable error on the next migration run.
+            version_table_schema=cfg.database_schema or None,
         )
 
         with context.begin_transaction():
