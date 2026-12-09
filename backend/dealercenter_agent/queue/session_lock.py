@@ -9,8 +9,18 @@ process boundaries.
 
 TTL is a dead-process safety net, not the primary release path — every
 caller should release explicitly (try/finally) the moment its browser
-session ends, success or failure."""
+session ends, success or failure. Confirmed live (2026-12-10): a
+`systemctl restart` sends SIGTERM to the whole process mid-session,
+abandoning whatever thread was holding the lock without ever reaching
+its `finally` — the TTL safety net then means every other /run,
+/login/refresh, and /inspect/start 409s for up to 30 minutes, which is
+exactly what happened. _held_tokens tracks every token THIS process
+currently holds so a graceful-shutdown hook (see app.py) can release
+them immediately on SIGTERM, instead of leaving it to the TTL. Still
+not a substitute for the TTL — a SIGKILL/OOM-kill gives no chance to
+run any shutdown hook at all."""
 
+import threading
 import uuid
 
 from redis.exceptions import WatchError
@@ -20,6 +30,9 @@ from .connection import get_redis_connection
 LOCK_KEY = "dealercenter_agent:active_dealercenter_session"
 LOCK_TTL_SECONDS = 30 * 60
 
+_held_tokens: set[str] = set()
+_held_tokens_guard = threading.Lock()
+
 
 def try_acquire_session_lock() -> str | None:
     """Returns a token to pass to release_session_lock later, or None
@@ -27,7 +40,11 @@ def try_acquire_session_lock() -> str | None:
     token = uuid.uuid4().hex
     redis = get_redis_connection()
     acquired = redis.set(LOCK_KEY, token, nx=True, ex=LOCK_TTL_SECONDS)
-    return token if acquired else None
+    if not acquired:
+        return None
+    with _held_tokens_guard:
+        _held_tokens.add(token)
+    return token
 
 
 def release_session_lock(token: str) -> None:
@@ -50,6 +67,19 @@ def release_session_lock(token: str) -> None:
             # Someone else changed the key between our GET and DELETE —
             # exactly the case we must NOT delete in.
             pass
+    with _held_tokens_guard:
+        _held_tokens.discard(token)
+
+
+def release_all_held_locks() -> None:
+    """Called from app.py's shutdown hook — releases every lock token
+    this process currently holds, so a graceful `systemctl restart`
+    while a session is active doesn't leave Redis holding a stale lock
+    for the rest of its 30-minute TTL."""
+    with _held_tokens_guard:
+        tokens = list(_held_tokens)
+    for token in tokens:
+        release_session_lock(token)
 
 
 def is_session_lock_held() -> bool:

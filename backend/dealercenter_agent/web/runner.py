@@ -49,6 +49,16 @@ load_dotenv(PROJECT_ROOT / ".env")
 
 EventSink = Callable[[dict], None]
 
+# Confirmed live (2026-12-10): a closed/abandoned browser tab left this
+# wait blocking forever — nobody left to ever submit a code — which in
+# turn held the cross-process session lock for its full 30-minute TTL,
+# 409ing every other /run, /login/refresh, and /inspect/start until
+# someone noticed and manually cleared Redis. Five minutes is long
+# enough for a human actually watching the live screen to receive and
+# type a real SMS/email code; bounded so an abandoned tab can't block
+# everyone else indefinitely.
+MFA_WAIT_TIMEOUT_SECONDS = 300
+
 
 class MfaWaiter:
     """Bridges the blocking pipeline thread and the async WebSocket: the
@@ -67,8 +77,12 @@ class MfaWaiter:
 
     def __call__(self) -> str:
         self._emit({"type": "mfa_required"})
-        self._event.wait()
+        got_code = self._event.wait(timeout=MFA_WAIT_TIMEOUT_SECONDS)
         self._event.clear()
+        if not got_code:
+            raise TimeoutError(
+                f"no MFA code submitted within {MFA_WAIT_TIMEOUT_SECONDS}s — nobody responded to the mfa_required prompt"
+            )
         code = self._code
         self._code = None
         return code or ""

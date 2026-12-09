@@ -28,6 +28,7 @@ from ..db.seed import seed_superadmin_and_tenant
 from ..ingestion import status as s
 from ..ingestion.callback import dealercenter_result_for_invoice, sync_dealercenter_result
 from ..queue.connection import get_invoice_ingestion_queue, get_workflow_run_queue
+from ..queue.session_lock import release_all_held_locks
 from ..workflow.jobs import process_workflow_run
 from .auth import invalid_oauth_login_handler, router as auth_router
 from .oauth_redirect import OAuthCallbackRedirectMiddleware
@@ -157,6 +158,21 @@ async def _capture_loop() -> None:
 def _seed_auth_data() -> None:
     with _SESSION_FACTORY() as session:
         seed_superadmin_and_tenant(session)
+
+
+@app.on_event("shutdown")
+def _release_session_locks_on_shutdown() -> None:
+    # Confirmed live (2026-12-10): `systemctl restart` sends SIGTERM to
+    # this whole process mid-session, abandoning whatever background
+    # thread was holding the cross-process Redis session lock without
+    # ever reaching its own try/finally release — every other /run,
+    # /login/refresh, and /inspect/start then 409s for up to the lock's
+    # 30-minute TTL. Uvicorn runs this ASGI shutdown hook on a graceful
+    # SIGTERM before the process exits, so release whatever this
+    # process is still holding right here instead of waiting on the TTL
+    # (a SIGKILL/OOM-kill still has no graceful hook to run at all —
+    # the TTL remains the backstop for that case).
+    release_all_held_locks()
 
 
 def _broadcast(run_id: str, payload: dict) -> None:

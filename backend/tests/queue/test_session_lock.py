@@ -8,7 +8,14 @@ from dealercenter_agent.queue import session_lock
 def fake_redis(monkeypatch):
     client = fakeredis.FakeStrictRedis()
     monkeypatch.setattr(session_lock, "get_redis_connection", lambda: client)
-    return client
+    # _held_tokens is process-global (it has to be — it's what lets a
+    # real SIGTERM handler find every lock THIS process holds) and so
+    # isn't reset by swapping the fake Redis client out from under it;
+    # clear it explicitly so one test's un-released token can't leak
+    # into the next.
+    session_lock._held_tokens.clear()
+    yield client
+    session_lock._held_tokens.clear()
 
 
 def test_acquire_succeeds_when_lock_is_free(fake_redis):
@@ -41,3 +48,36 @@ def test_release_with_wrong_token_does_not_release_someone_elses_lock(fake_redis
     assert session_lock.is_session_lock_held()
     assert session_lock.try_acquire_session_lock() is None  # still held by real_token
     session_lock.release_session_lock(real_token)  # cleanup
+
+
+def test_release_all_held_locks_releases_a_token_this_process_acquired(fake_redis):
+    """Confirmed live (2026-12-10): a `systemctl restart` sends SIGTERM
+    mid-session, abandoning whatever thread was holding this lock
+    without ever reaching its own try/finally release — every other
+    /run, /login/refresh, and /inspect/start then 409s for up to the
+    30-minute TTL. release_all_held_locks() is the graceful-shutdown
+    hook that avoids waiting on that TTL."""
+    session_lock.try_acquire_session_lock()
+
+    session_lock.release_all_held_locks()
+
+    assert not session_lock.is_session_lock_held()
+
+
+def test_release_all_held_locks_is_a_safe_no_op_when_nothing_is_held(fake_redis):
+    session_lock.release_all_held_locks()  # must not raise
+
+    assert not session_lock.is_session_lock_held()
+
+
+def test_release_all_held_locks_leaves_a_different_processs_lock_alone(fake_redis):
+    """_held_tokens only ever contains tokens THIS process itself
+    acquired — the cross-process queue worker has its own, separate
+    set. Simulate that worker holding the real lock (set directly,
+    bypassing try_acquire_session_lock so it's never tracked here) and
+    confirm this process's shutdown hook doesn't touch it."""
+    fake_redis.set(session_lock.LOCK_KEY, "worker-processs-token", nx=True)
+
+    session_lock.release_all_held_locks()
+
+    assert session_lock.is_session_lock_held()
