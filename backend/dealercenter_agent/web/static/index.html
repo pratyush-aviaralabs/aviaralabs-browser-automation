@@ -325,7 +325,8 @@
 
     function wireSocket(run_id) {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-      ws = new WebSocket(`${proto}://${location.host}/ws/${run_id}`);
+      const wsToken = localStorage.getItem('auth_token') || '';
+      ws = new WebSocket(`${proto}://${location.host}/ws/${run_id}?token=${encodeURIComponent(wsToken)}`);
       ws.onmessage = (event) => {
         const msg = JSON.parse(event.data);
         if (msg.type === 'log') {
