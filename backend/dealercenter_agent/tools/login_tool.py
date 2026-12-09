@@ -12,6 +12,14 @@ MFA_CODE_SELECTOR = (
     "input[name='code'], input[autocomplete='one-time-code'], "
     "input[inputmode='numeric'], input[type='tel']"
 )
+# Confirmed live (2026-12-09): MFA can first present as SMS. Auth0's
+# Universal Login CSS classes are hashed/auto-generated per build (not
+# stable to hardcode — confirmed by inspecting the live page), so these
+# match on visible text instead, same approach already used elsewhere
+# in this codebase (e.g. TRUST_BROWSER_BUTTON_SELECTOR).
+SMS_CHALLENGE_TEXT_MARKER = "text message"
+TRY_ANOTHER_METHOD_SELECTOR = "a:has-text('Try another method'), button:has-text('Try another method')"
+EMAIL_METHOD_OPTION_SELECTOR = "li:has-text('Email'), button:has-text('Email'), [role='button']:has-text('Email')"
 MFA_MAX_ATTEMPTS = 2  # initial attempt + 1 retry, matching the POC's behavior
 
 
@@ -69,10 +77,22 @@ class LoginTool(Tool):
         # race the redirect the same way a single current_url() read can.
         if driver.wait_visible(SEARCH_BOX_SELECTOR, timeout_ms=timeout_ms):
             return True
-        # No search box in time — only now, after having actually waited,
-        # is current_url() meaningful. Off the auth host with no search
-        # box is still treated as logged-in (a stale selector must not
-        # cost a real login — this part of the original fix still holds).
+        # No search box in time. Confirmed live (2026-12-09): a stale/
+        # expired saved session's redirect can pass through an SSO/
+        # identity-provider domain that never contains AUTH_HOST at all
+        # (not just a temporarily-stale pre-redirect read) — the
+        # `AUTH_HOST not in current_url()` check below then reads True
+        # forever, wrongly declaring reused_session=True while sitting
+        # on a blank, un-logged-in login form with no credentials ever
+        # filled in. The username field actually rendering is a far
+        # more reliable "we're on the login page" signal than any
+        # current_url() heuristic — check it before trusting the URL.
+        if driver.wait_visible(USERNAME_SELECTOR, timeout_ms=5000):
+            return False
+        # Neither signal appeared — genuinely ambiguous page state.
+        # Fall back to the URL heuristic as a last resort (a stale
+        # selector must not cost a real login — this part of the
+        # original fix still holds).
         return AUTH_HOST not in driver.current_url()
 
     def _looks_like_mfa(self, driver: BrowserDriver, timeout_ms: int = 10000) -> bool:
@@ -84,6 +104,8 @@ class LoginTool(Tool):
         if not driver.wait_visible(MFA_CODE_SELECTOR, timeout_ms=10000):
             raise StepFailure(self.name, "MFA code field not found")
 
+        self._switch_to_email_mfa_if_needed(driver)
+
         for _ in range(MFA_MAX_ATTEMPTS):
             code = mfa_code_provider()
             if not (code.isdigit() and len(code) == 6):
@@ -94,3 +116,23 @@ class LoginTool(Tool):
                 return
 
         raise StepFailure(self.name, "MFA code rejected after retries")
+
+    def _switch_to_email_mfa_if_needed(self, driver: BrowserDriver) -> None:
+        """Email MFA is preferred over SMS — more reliable to automate,
+        and this account has hit DealerCenter's SMS rate limit live
+        more than once. A no-op (falls through to the plain-SMS flow
+        unchanged) whenever the challenge isn't SMS, or SMS->Email
+        switching isn't offered at all."""
+        if SMS_CHALLENGE_TEXT_MARKER not in driver.get_text("body").lower():
+            return
+
+        if not driver.wait_visible(TRY_ANOTHER_METHOD_SELECTOR, timeout_ms=5000):
+            return
+
+        driver.click(TRY_ANOTHER_METHOD_SELECTOR)
+        if not driver.wait_visible(EMAIL_METHOD_OPTION_SELECTOR, timeout_ms=5000):
+            raise StepFailure(self.name, "email MFA method option not found after clicking 'Try another method'")
+
+        driver.click(EMAIL_METHOD_OPTION_SELECTOR)
+        if not driver.wait_visible(MFA_CODE_SELECTOR, timeout_ms=10000):
+            raise StepFailure(self.name, "MFA code field not found after switching to email method")

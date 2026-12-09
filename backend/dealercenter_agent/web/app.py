@@ -552,6 +552,26 @@ async def start_inspector(user: User = Depends(current_active_user)):
     return {"run_id": run_id}
 
 
+def _run_login_refresh_and_release(run_id: str, emit, mfa_waiter: MfaWaiter) -> None:
+    """Unlike /run and /inspect/start, login/refresh has no interactive
+    loop afterward — run_login_refresh_session() returns the instant
+    login finishes, success or failure, with nothing left for a client
+    to click/inspect. _active_session_running() otherwise only clears
+    on a clean WebSocket disconnect with zero remaining clients, which
+    confirmed live never happens here: the page can navigate away, lose
+    its tab, or simply never send a close frame, leaving _ACTIVE_RUN_ID
+    "active" forever and every future /login/refresh (and /run and
+    /inspect/start) permanently 409ing until the process restarts. This
+    thread's own completion is a reliable, independent signal — release
+    the guard here rather than waiting on the client."""
+    try:
+        run_login_refresh_session(emit, mfa_waiter)
+    finally:
+        state = RUNS.get(run_id)
+        if state is not None:
+            state.stop_event.set()
+
+
 @app.post("/login/refresh")
 async def start_login_refresh(user: User = Depends(current_active_user)):
     """Login-only, no interactive loop afterward — refreshes
@@ -569,8 +589,8 @@ async def start_login_refresh(user: User = Depends(current_active_user)):
     state.mfa_waiter = mfa_waiter
 
     thread = threading.Thread(
-        target=run_login_refresh_session,
-        args=(lambda payload: _broadcast(run_id, payload), mfa_waiter),
+        target=_run_login_refresh_and_release,
+        args=(run_id, lambda payload: _broadcast(run_id, payload), mfa_waiter),
         daemon=True,
     )
     thread.start()
