@@ -33,6 +33,21 @@ _MAX_REFERENCE_LEN = 200
 _MAX_MESSAGE_LEN = 1000
 
 
+def _shorten_message(message: str) -> str:
+    """Confirmed required (2026-11-25): a bare `except Exception` in
+    workflow/jobs.py can let a library exception's own str(exc) through
+    unmodified — Playwright's TimeoutError in particular is multi-line
+    (its own message, then a full "Call log:" dump of every retry and
+    selector state). Aviara Connect only needs the actual error, e.g.
+    "Timeout 30000ms exceeded.", not that trailing trace — so keep only
+    the first non-empty line before the existing length cap applies."""
+    for line in message.splitlines():
+        line = line.strip()
+        if line:
+            return line
+    return ""
+
+
 def _build_payload(status: str, message: str | None, reference: str | None) -> dict:
     if status not in _VALID_STATUSES:
         raise ValueError(f"status must be one of {sorted(_VALID_STATUSES)}, got {status!r}")
@@ -40,7 +55,7 @@ def _build_payload(status: str, message: str | None, reference: str | None) -> d
     if reference:
         payload["reference"] = reference[:_MAX_REFERENCE_LEN]
     if message:
-        payload["message"] = message[:_MAX_MESSAGE_LEN]
+        payload["message"] = _shorten_message(message)[:_MAX_MESSAGE_LEN]
     return payload
 
 

@@ -207,14 +207,50 @@ def fake_driver_edit_vehicle_never_opens() -> FakeBrowserDriver:
 
 @pytest.fixture
 def fake_driver_both_inventory_and_deal_match() -> FakeBrowserDriver:
-    """Confirmed required live (2026-11-18): when both an Inventory and
-    a Deal match turn up for the same query, hold and report both —
-    click into neither."""
+    """Confirmed required (2026-11-21): when both an Inventory and a
+    Deal match turn up for the same query, take the Inventory path —
+    same as a plain single-Inventory match."""
     driver = FakeBrowserDriver()
     driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
         "2022 FORD F150 ... Last 6 VIN: G16336",
         "Deal #: 16228 ... Last 6 VIN: G16336",
     ]
+    driver.on_wait_visible = lambda sel, t: True
+    return driver
+
+
+@pytest.fixture
+def fake_driver_falls_back_to_po_number() -> FakeBrowserDriver:
+    """VIN and stock-number tiers find nothing; PO-number tier finds a
+    single Inventory match."""
+    driver = FakeBrowserDriver()
+
+    def on_find_all_text(selector: str) -> list[str]:
+        last_query = driver.filled.get(SEARCH_INVOICE_BOX_SELECTOR)
+        if selector == SEARCH_RESULT_ROW_SELECTOR and last_query == "PO-4471":
+            return ["2022 FORD F150 ... PO #: PO-4471"]
+        return []
+
+    driver.on_find_all_text = on_find_all_text
+    driver.on_wait_visible = lambda sel, t: True
+    return driver
+
+
+@pytest.fixture
+def fake_driver_falls_back_to_customer_name() -> FakeBrowserDriver:
+    """VIN, stock-number, AND PO-number tiers all find nothing;
+    customer-name tier finds a single Inventory match — the last-resort
+    tier."""
+    driver = FakeBrowserDriver()
+
+    def on_find_all_text(selector: str) -> list[str]:
+        last_query = driver.filled.get(SEARCH_INVOICE_BOX_SELECTOR)
+        if selector == SEARCH_RESULT_ROW_SELECTOR and last_query == "Monson":
+            return ["2022 FORD F150 ... Monson"]
+        return []
+
+    driver.on_find_all_text = on_find_all_text
+    driver.on_wait_visible = lambda sel, t: True
     return driver
 
 
@@ -229,6 +265,52 @@ def fake_driver_no_matches() -> FakeBrowserDriver:
 def fake_driver_two_inventory_matches() -> FakeBrowserDriver:
     driver = FakeBrowserDriver()
     driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = ["row one", "row two"]
+    return driver
+
+
+@pytest.fixture
+def fake_driver_two_inventory_and_two_deal_matches() -> FakeBrowserDriver:
+    """Both categories ambiguous at once — the failure message must
+    name both, not just whichever check runs first."""
+    driver = FakeBrowserDriver()
+    driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
+        "row one",
+        "row two",
+        "Deal #: 1 ...",
+        "Deal #: 2 ...",
+    ]
+    return driver
+
+
+@pytest.fixture
+def fake_driver_customer_rows_and_one_deal_match() -> FakeBrowserDriver:
+    """Confirmed live (2026-11-25), reproduced for query "21762": 3
+    Customer rows + 1 Deal row, 0 real Inventory rows. Before the
+    Customer-row fix, the 3 Customer rows were miscounted as Inventory,
+    raising a false "ambiguous match: 3 Inventory rows" — this fixture
+    proves the real, single Deal match now succeeds instead."""
+    driver = FakeBrowserDriver()
+    driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
+        "ERIN PARIS\nLast 4 SSN:\nStatus: Working Deal\nHome: 2176225223\nCell: 2176225223\nWork:",
+        "GARRETT CAMPBELL\nLast 4 SSN:\nStatus: Lost\nHome: 2176213650\nCell: 2176213650\nWork:",
+        "ERIN PARIS\nLast 4 SSN:\nStatus: Lost\nHome: 2176225223\nCell: 2176225223\nWork:",
+        "Deal #: 16232\n2022 TOYOTA RAV4\nLast 6 VIN: 255126\nJEANETTE OSTRAND\n236 W 9TH ST\n"
+        "Co-Buyer: JEFFREY OSTRAND\nStatus: Sold - Contract in Transit\nDeal Date: 11/12/2026",
+    ]
+    driver.on_wait_visible = lambda sel, t: True
+    return driver
+
+
+@pytest.fixture
+def fake_driver_only_customer_rows() -> FakeBrowserDriver:
+    """All 3 rows are Customer — no real Inventory or Deal match, so
+    this must report "not found", not "ambiguous"."""
+    driver = FakeBrowserDriver()
+    driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
+        "ERIN PARIS\nLast 4 SSN:\nStatus: Working Deal\nHome: 2176225223\nCell: 2176225223\nWork:",
+        "GARRETT CAMPBELL\nLast 4 SSN:\nStatus: Lost\nHome: 2176213650\nCell: 2176213650\nWork:",
+        "ERIN PARIS\nLast 4 SSN:\nStatus: Lost\nHome: 2176225223\nCell: 2176225223\nWork:",
+    ]
     return driver
 
 

@@ -71,6 +71,46 @@ def test_notify_truncates_overlong_message_and_reference(monkeypatch):
     assert len(calls[0]["reference"]) == 200
 
 
+def test_notify_shortens_multiline_message_to_its_first_line(monkeypatch):
+    """Confirmed required (2026-11-25): a bare `except Exception` in
+    workflow/jobs.py can let a library exception's full str(exc) through
+    verbatim — Playwright's TimeoutError is multi-line (its own message,
+    then a "Call log:" dump of every retry/selector state). Aviara
+    Connect should only see the actual error, not that trailing trace."""
+    calls = []
+    monkeypatch.setattr(httpx, "post", lambda url, json, timeout: calls.append(json))
+
+    playwright_style_message = (
+        "LoginTool: unexpected error: Timeout 30000ms exceeded.\n"
+        "Call log:\n"
+        "  - waiting for locator(\"input#username\")\n"
+        "    - locator resolved to <input ...>\n"
+        "  - attempting click action\n"
+        "    - waiting for element to be visible, enabled and stable\n"
+    )
+    notify_dealercenter_result(_invoice(), status="failed", message=playwright_style_message)
+
+    assert calls[0]["message"] == "LoginTool: unexpected error: Timeout 30000ms exceeded."
+
+
+def test_notify_leaves_single_line_message_unchanged(monkeypatch):
+    calls = []
+    monkeypatch.setattr(httpx, "post", lambda url, json, timeout: calls.append(json))
+
+    notify_dealercenter_result(_invoice(), status="failed", message="SearchInvoiceTool: not found in inventory")
+
+    assert calls[0]["message"] == "SearchInvoiceTool: not found in inventory"
+
+
+def test_notify_skips_leading_blank_lines_before_shortening(monkeypatch):
+    calls = []
+    monkeypatch.setattr(httpx, "post", lambda url, json, timeout: calls.append(json))
+
+    notify_dealercenter_result(_invoice(), status="failed", message="\n\n   Cost Adds modal did not open\nextra detail")
+
+    assert calls[0]["message"] == "Cost Adds modal did not open"
+
+
 def test_notify_rejects_unknown_status():
     with pytest.raises(ValueError, match="status must be one of"):
         notify_dealercenter_result(_invoice(), status="bogus")

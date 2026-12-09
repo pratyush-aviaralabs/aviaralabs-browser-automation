@@ -14,6 +14,19 @@ SEARCH_BOX_SELECTOR = "input[type='search'], input[placeholder*='Search' i]"
 # a second selector.
 SEARCH_RESULT_ROW_SELECTOR = ".search-result-item"
 DEAL_TEXT_MARKER = "Deal #:"
+# Confirmed live (2026-11-25): the SAME dropdown/selector can ALSO
+# return Customer rows (a third category the original Inventory/Deal
+# classification didn't account for — they were silently miscounted as
+# Inventory). Reproduced live for query "21762": 3 Customer rows + 1
+# Deal row, 0 real Inventory rows, and the old code raised "ambiguous
+# match: 3 Inventory rows" because of it. Every Customer row's text
+# contains this literal marker (e.g. "ERIN PARIS\nLast 4 SSN:\nStatus:
+# Working Deal\nHome: ...\nCell: ...\nWork:"), with nothing dynamic
+# before it — same reliable substring-marker pattern as DEAL_TEXT_MARKER.
+# Customer rows are never counted toward Inventory or Deal, never raise
+# ambiguity, and are never clicked — only Inventory and Deal results
+# are ever actionable here.
+CUSTOMER_TEXT_MARKER = "Last 4 SSN:"
 # Confirms the click actually landed on the vehicle detail page (where
 # Cost Info / Cost Adds live) — confirmed live.
 VEHICLE_DETAIL_LOADED_SELECTOR = "text=/Cost Info/i"
@@ -85,12 +98,22 @@ def _is_deal_row(text: str) -> bool:
     return DEAL_TEXT_MARKER in text
 
 
+def _is_customer_row(text: str) -> bool:
+    return CUSTOMER_TEXT_MARKER in text
+
+
 class SearchInvoiceTool(Tool):
-    """Two sequential search tiers: VIN last-6 first, then stock number.
-    Each tier reads every result row (Inventory and Deal share one
+    """Four sequential search tiers: VIN last-6, then stock number, then
+    PO number, then customer name — each one only tried if its field was
+    given and every earlier tier came up empty. The PO-number/customer-
+    name tiers exist specifically for invoices with no VIN and no stock
+    number (the two more reliable identifiers), per the same identify-
+    this-vehicle-however-we-can intent as the VIN->stock fallback. Each
+    tier reads every result row (Inventory, Deal, AND Customer share one
     selector, confirmed live — see SEARCH_RESULT_ROW_SELECTOR) and
-    classifies by content. "not found in inventory" is the exact
-    string the existing skill's callback contract requires.
+    classifies by content. Only Inventory and Deal rows are ever
+    actionable — Customer rows are recognized and discarded, never
+    counted toward either category (see CUSTOMER_TEXT_MARKER).
 
     - Exactly one Inventory match, no Deal match: click through,
       landing on the vehicle detail page (unchanged from before).
@@ -98,11 +121,17 @@ class SearchInvoiceTool(Tool):
       Deal -> Deal Details modal -> vehicle link -> Edit Vehicle modal,
       which is functionally the same vehicle-detail surface
       CostAddTool/FileUploadTool already work against.
-    - Both an Inventory AND a Deal match for the same query: hold —
-      report both, click into neither. Resolving that ambiguity needs
-      a human, same as the existing ">1 match" ambiguous case.
-    - More than one match within either category: ambiguous, same as
-      before."""
+    - Both an Inventory AND a Deal match for the same query: confirmed
+      required (2026-11-21) — take the Inventory path, same as a plain
+      single-Inventory match. The Deal match is reported in the result
+      data but not acted on.
+    - More than one match within Inventory and/or Deal: ambiguous — the
+      failure message names every category that actually had more than
+      one match (e.g. "ambiguous match: 2 Inventory rows and 3 Deal
+      rows for query '21762'"), not just whichever check happened to
+      run first.
+    - No Inventory or Deal match at all: "not found in inventory or
+      deal" — transparent about having checked both, not just one."""
 
     name = "SearchInvoiceTool"
 
@@ -111,6 +140,8 @@ class SearchInvoiceTool(Tool):
         driver: BrowserDriver,
         vin: str | None = None,
         stock_number: str | None = None,
+        po_number: str | None = None,
+        customer_name: str | None = None,
         **kwargs,
     ) -> ToolResult:
         if vin:
@@ -123,7 +154,17 @@ class SearchInvoiceTool(Tool):
             if result is not None:
                 return result
 
-        raise StepFailure(self.name, "not found in inventory")
+        if po_number:
+            result = self._search_once(driver, po_number)
+            if result is not None:
+                return result
+
+        if customer_name:
+            result = self._search_once(driver, customer_name)
+            if result is not None:
+                return result
+
+        raise StepFailure(self.name, "not found in inventory or deal")
 
     def _search_once(self, driver: BrowserDriver, query: str) -> ToolResult | None:
         driver.fill(SEARCH_BOX_SELECTOR, query)
@@ -137,40 +178,59 @@ class SearchInvoiceTool(Tool):
         driver.wait_visible(SEARCH_RESULT_ROW_SELECTOR, timeout_ms=8000)
         all_rows = _read_rows_with_retry(driver, SEARCH_RESULT_ROW_SELECTOR)
 
-        inventory_rows = [r for r in all_rows if not _is_deal_row(r)]
+        # Customer rows are recognized and dropped entirely — never
+        # counted toward Inventory or Deal, never part of any ambiguity
+        # check, never clicked. See CUSTOMER_TEXT_MARKER's comment for
+        # why (live bug: they were previously miscounted as Inventory).
+        inventory_rows = [r for r in all_rows if not _is_deal_row(r) and not _is_customer_row(r)]
         deal_rows = [r for r in all_rows if _is_deal_row(r)]
 
+        ambiguous_parts = []
         if len(inventory_rows) > 1:
-            raise StepFailure(
-                self.name,
-                f"ambiguous match: {len(inventory_rows)} Inventory rows for query {query!r}",
-            )
+            ambiguous_parts.append(f"{len(inventory_rows)} Inventory")
         if len(deal_rows) > 1:
+            ambiguous_parts.append(f"{len(deal_rows)} Deal")
+        if ambiguous_parts:
             raise StepFailure(
                 self.name,
-                f"ambiguous match: {len(deal_rows)} Deal rows for query {query!r}",
-            )
-
-        if inventory_rows and deal_rows:
-            raise StepFailure(
-                self.name,
-                f"found both an Inventory match and a Deal match for query {query!r} — "
-                f"holding, no action taken: inventory={inventory_rows[0]!r} deal={deal_rows[0]!r}",
+                f"ambiguous match: {' and '.join(ambiguous_parts)} rows for query {query!r}",
             )
 
         if len(inventory_rows) == 1:
-            driver.click(SEARCH_RESULT_ROW_SELECTOR)
+            # Confirmed required (2026-11-21): when a Deal match is ALSO
+            # present for this same query, still take the Inventory path
+            # — don't hold/escalate. also_matched_deal records that for
+            # anyone auditing the run; it doesn't change the click path.
+            #
+            # click_nth, NOT click — confirmed required (2026-11-26):
+            # SEARCH_RESULT_ROW_SELECTOR matches every row in the
+            # dropdown (Inventory, Customer, AND Deal alike). Plain
+            # click()'s .first lands on whichever row happens to render
+            # earliest in the DOM — NOT necessarily this one — once
+            # Customer rows are in the mix (they render before Deal/
+            # Inventory sections). Click the SPECIFIC row this
+            # classification identified, by its real index in all_rows.
+            driver.click_nth(SEARCH_RESULT_ROW_SELECTOR, all_rows.index(inventory_rows[0]))
             if not driver.wait_visible(VEHICLE_DETAIL_LOADED_SELECTOR, timeout_ms=15000):
                 raise StepFailure(
                     self.name, "clicked Inventory match but vehicle detail page did not load"
                 )
             return ToolResult(
                 status=ToolStatus.SUCCESS,
-                data={"match_type": "inventory", "row_text": inventory_rows[0], "query": query},
+                data={
+                    "match_type": "inventory",
+                    "row_text": inventory_rows[0],
+                    "query": query,
+                    "also_matched_deal": deal_rows[0] if deal_rows else None,
+                },
             )
 
         if len(deal_rows) == 1:
-            driver.click(SEARCH_RESULT_ROW_SELECTOR)
+            # click_nth, NOT click — same reasoning as the Inventory
+            # path above: click the specific row this classification
+            # identified as the Deal match, not just whatever renders
+            # first for the shared selector.
+            driver.click_nth(SEARCH_RESULT_ROW_SELECTOR, all_rows.index(deal_rows[0]))
             if not driver.wait_visible(DEAL_DETAILS_MODAL_SELECTOR, timeout_ms=15000):
                 raise StepFailure(self.name, "clicked Deal match but Deal Details modal did not open")
             # force_click, not click — confirmed live (2026-11-18): the

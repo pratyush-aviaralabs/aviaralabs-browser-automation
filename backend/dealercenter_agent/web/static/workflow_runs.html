@@ -5,16 +5,19 @@
   <title>Browser Automation Agent — Workflow Runs</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="/theme.css">
+  <script src="/auth.js"></script>
+  <script>requireAuth();</script>
   <script src="/loading.js"></script>
 </head>
 <body class="h-full">
   <div class="sc-shell h-full">
     <aside class="sc-sidebar">
       <div class="sc-sidebar-brand">Browser Automation Agent</div>
-      <a href="/" class="sc-sidebar-link"><span class="num">1</span> Live Run</a>
-      <a href="/invoices.html" class="sc-sidebar-link"><span class="num">2</span> Invoices</a>
-      <a href="/workflow-runs.html" class="sc-sidebar-link active"><span class="num">3</span> Workflow Runs</a>
-      <a href="/schedulers.html" class="sc-sidebar-link"><span class="num">4</span> Schedulers</a>
+      <a href="/app-relay" class="sc-sidebar-link"><span class="num">1</span> Live Run</a>
+      <a href="/app-relay/invoices.html" class="sc-sidebar-link"><span class="num">2</span> Invoices</a>
+      <a href="/app-relay/workflow-runs.html" class="sc-sidebar-link active"><span class="num">3</span> Workflow Runs</a>
+      <a href="/app-relay/schedulers.html" class="sc-sidebar-link"><span class="num">4</span> Schedulers</a>
+      <a href="#" onclick="logout(); return false;" class="sc-sidebar-link" style="margin-top:auto;">Log out</a>
     </aside>
 
     <main class="sc-main flex flex-col gap-5 h-full">
@@ -23,15 +26,26 @@
         <div class="sc-page-subtitle">History of automation runs and their step-by-step traces.</div>
       </div>
 
+      <div class="flex items-center gap-3">
+        <input id="search-input" type="search" placeholder="Search invoice #..." class="sc-input w-72">
+        <select id="status-filter" class="sc-select">
+          <option value="">All statuses</option>
+          <option value="pending">Pending</option>
+          <option value="running">Running</option>
+          <option value="success">Success</option>
+          <option value="failed">Failed</option>
+        </select>
+      </div>
+
       <div class="sc-card sc-table-wrap">
         <table>
           <thead>
             <tr>
               <th>Invoice #</th>
               <th>Workflow</th>
-              <th>Status</th>
-              <th>Started</th>
-              <th>Finished</th>
+              <th data-sort-by="status" style="cursor: pointer;">Status</th>
+              <th data-sort-by="started_at" style="cursor: pointer;">Started</th>
+              <th data-sort-by="finished_at" style="cursor: pointer;">Finished</th>
               <th></th>
             </tr>
           </thead>
@@ -88,6 +102,10 @@
   <script>
     let PAGE_SIZE = 5;
     let currentPage = 1;
+    let SEARCH_TERM = '';
+    let STATUS_FILTER = '';
+    let SORT_BY = 'started_at';
+    let SORT_DIR = 'desc';
 
     const runRows = document.getElementById('run-rows');
     const pageInfo = document.getElementById('page-info');
@@ -99,6 +117,9 @@
     const detailInvoiceNumber = document.getElementById('detail-invoice-number');
     const stepRows = document.getElementById('step-rows');
     const closeDetailBtn = document.getElementById('close-detail');
+    const searchInput = document.getElementById('search-input');
+    const statusFilter = document.getElementById('status-filter');
+    const sortableHeaders = document.querySelectorAll('th[data-sort-by]');
 
     const STATUS_BADGE = {
       success: 'sc-badge-success',
@@ -150,9 +171,28 @@
       }
     }
 
+    function workflowRunsQueryString(page) {
+      const params = new URLSearchParams({
+        page: String(page),
+        page_size: String(PAGE_SIZE),
+        sort_by: SORT_BY,
+        sort_dir: SORT_DIR,
+      });
+      if (SEARCH_TERM) params.set('search', SEARCH_TERM);
+      if (STATUS_FILTER) params.set('status', STATUS_FILTER);
+      return params.toString();
+    }
+
+    function updateSortIndicators() {
+      for (const th of sortableHeaders) {
+        const label = th.textContent.replace(/ [▲▼]$/, '');
+        th.textContent = th.dataset.sortBy === SORT_BY ? `${label} ${SORT_DIR === 'asc' ? '▲' : '▼'}` : label;
+      }
+    }
+
     async function loadPage(page) {
       const stopLoading = showTableLoading(runRows, 6);
-      const resp = await fetch(`/workflow-runs?page=${page}&page_size=${PAGE_SIZE}`);
+      const resp = await authFetch(`/workflow-runs?${workflowRunsQueryString(page)}`);
       const data = await resp.json();
       stopLoading();
       currentPage = data.page;
@@ -167,7 +207,7 @@
       detailPanel.classList.remove('hidden');
       detailPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       const stopLoading = showTableLoading(stepRows, 6);
-      const resp = await fetch(`/workflow-runs/${runId}`);
+      const resp = await authFetch(`/workflow-runs/${runId}`);
       if (!resp.ok) {
         stopLoading();
         stepRows.innerHTML = '<tr><td colspan="6">Could not load this run\'s steps.</td></tr>';
@@ -197,10 +237,39 @@
       loadPage(1);
     });
 
+    let searchDebounceTimer = null;
+    searchInput.addEventListener('input', () => {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => {
+        SEARCH_TERM = searchInput.value.trim();
+        loadPage(1);
+      }, 300);
+    });
+
+    statusFilter.addEventListener('change', () => {
+      STATUS_FILTER = statusFilter.value;
+      loadPage(1);
+    });
+
+    for (const th of sortableHeaders) {
+      th.addEventListener('click', () => {
+        const sortBy = th.dataset.sortBy;
+        if (SORT_BY === sortBy) {
+          SORT_DIR = SORT_DIR === 'asc' ? 'desc' : 'asc';
+        } else {
+          SORT_BY = sortBy;
+          SORT_DIR = 'asc';
+        }
+        updateSortIndicators();
+        loadPage(1);
+      });
+    }
+
     closeDetailBtn.addEventListener('click', () => detailPanel.classList.add('hidden'));
     prevBtn.addEventListener('click', () => loadPage(currentPage - 1));
     nextBtn.addEventListener('click', () => loadPage(currentPage + 1));
 
+    updateSortIndicators();
     loadPage(1);
   </script>
 </body>

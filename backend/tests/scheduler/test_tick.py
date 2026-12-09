@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 from sqlalchemy import create_engine, select
@@ -42,7 +42,13 @@ def db(monkeypatch):
     return session_factory, fake_queue
 
 
-def _make_scheduler(session_factory, next_run_at, is_active=True, target_status=s.READY_FOR_PROCESSING):
+def _make_scheduler(
+    session_factory,
+    next_run_at,
+    is_active=True,
+    target_status=s.READY_FOR_PROCESSING,
+    failure_cutoff_hours=None,
+):
     with session_factory() as session:
         tenant = session.query(Tenant).first()
         scheduler = Scheduler(
@@ -50,6 +56,7 @@ def _make_scheduler(session_factory, next_run_at, is_active=True, target_status=
             name="Test scheduler",
             is_active=is_active,
             target_status=target_status,
+            failure_cutoff_hours=failure_cutoff_hours,
             frequency_unit="DAY",
             timezone="UTC",
             next_run_at=next_run_at,
@@ -61,7 +68,7 @@ def _make_scheduler(session_factory, next_run_at, is_active=True, target_status=
         return scheduler.id
 
 
-def _make_invoice(session_factory, status) -> int:
+def _make_invoice(session_factory, status, created_at=None) -> int:
     with session_factory() as session:
         tenant = session.query(Tenant).first()
         invoice = Invoice(
@@ -72,6 +79,7 @@ def _make_invoice(session_factory, status) -> int:
             invoice_date=date(2026, 11, 18),
             status=status,
             callback_url="https://example.com/callback/",
+            **({"created_at": created_at} if created_at is not None else {}),
         )
         session.add(invoice)
         session.commit()
@@ -170,6 +178,71 @@ def test_rerunning_tick_with_the_same_now_does_not_refire_an_already_handled_sch
         assert invoice.status == s.QUEUED
         runs = session.scalars(select(SchedulerRun).where(SchedulerRun.scheduler_id == scheduler_id)).all()
         assert len(runs) == 1
+
+
+def test_failure_cutoff_skips_invoices_ingested_before_the_cutoff_window(db):
+    session_factory, fake_queue = db
+    now = datetime(2026, 11, 24, 9, 0, 30)
+    stale_id = _make_invoice(session_factory, s.FAILED, created_at=now - timedelta(hours=40))
+    fresh_id = _make_invoice(session_factory, s.FAILED, created_at=now - timedelta(hours=10))
+    _make_scheduler(
+        session_factory,
+        next_run_at=datetime(2026, 11, 24, 9, 0),
+        target_status=s.FAILED,
+        failure_cutoff_hours=30,
+    )
+
+    tick.run_due_schedulers(now=now)
+
+    assert len(fake_queue.enqueued) == 1
+    assert fake_queue.enqueued[0][1] == (fresh_id,)
+    with session_factory() as session:
+        assert session.get(Invoice, stale_id).status == s.FAILED  # left alone, not re-queued
+        assert session.get(Invoice, fresh_id).status == s.QUEUED
+
+
+def test_failure_cutoff_unset_processes_failed_invoices_regardless_of_age(db):
+    """No failure_cutoff_hours configured -> unchanged behavior, same
+    as before this feature existed."""
+    session_factory, fake_queue = db
+    now = datetime(2026, 11, 24, 9, 0, 30)
+    old_id = _make_invoice(session_factory, s.FAILED, created_at=now - timedelta(hours=1000))
+    _make_scheduler(
+        session_factory,
+        next_run_at=datetime(2026, 11, 24, 9, 0),
+        target_status=s.FAILED,
+        failure_cutoff_hours=None,
+    )
+
+    tick.run_due_schedulers(now=now)
+
+    assert fake_queue.enqueued[0][1] == (old_id,)
+
+
+def test_failure_cutoff_does_not_apply_to_other_target_statuses(db):
+    """failure_cutoff_hours is only ever set on a FAILED-target
+    scheduler per the API's own validation, but prove the tick loop
+    itself doesn't apply an age filter to non-FAILED targets either,
+    in case that invariant is ever violated some other way."""
+    session_factory, fake_queue = db
+    now = datetime(2026, 11, 24, 9, 0, 30)
+    old_id = _make_invoice(session_factory, s.READY_FOR_PROCESSING, created_at=now - timedelta(hours=1000))
+    scheduler_id = _make_scheduler(
+        session_factory,
+        next_run_at=datetime(2026, 11, 24, 9, 0),
+        target_status=s.READY_FOR_PROCESSING,
+    )
+    # Bypass the API layer's validation entirely to simulate that
+    # invariant being violated, and confirm the tick loop itself still
+    # ignores failure_cutoff_hours for a non-FAILED target.
+    with session_factory() as session:
+        scheduler = session.get(Scheduler, scheduler_id)
+        scheduler.failure_cutoff_hours = 1
+        session.commit()
+
+    tick.run_due_schedulers(now=now)
+
+    assert fake_queue.enqueued[0][1] == (old_id,)
 
 
 def test_scheduler_with_no_matching_invoices_still_fires_and_reschedules(db):

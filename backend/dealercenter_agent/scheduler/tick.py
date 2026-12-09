@@ -4,7 +4,7 @@ invoices into the workflow_run queue — the exact same path
 invoice gets queued," not two — logs a SchedulerRun, and recomputes
 next_run_at from the scheduler's occurrences."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 
@@ -76,9 +76,18 @@ def run_due_schedulers(now: datetime | None = None) -> list[int]:
                 # rescheduled since the scan above — nothing to do.
                 continue
 
-            invoices = session.scalars(
-                select(Invoice).where(Invoice.status == scheduler.target_status).with_for_update(skip_locked=True)
-            ).all()
+            invoice_query = select(Invoice).where(Invoice.status == scheduler.target_status)
+            # Only meaningful for target_status == FAILED — confirmed
+            # required (2026-11-24): Aviara Connect gives up watching
+            # its own callback after ~30h, so re-queueing a FAILED
+            # invoice past that point just burns compute on something
+            # the caller already stopped waiting on. Clock starts at
+            # Invoice.created_at (ingestion time), matching when Aviara
+            # Connect's own window starts.
+            if scheduler.target_status == s.FAILED and scheduler.failure_cutoff_hours:
+                cutoff = now - timedelta(hours=scheduler.failure_cutoff_hours)
+                invoice_query = invoice_query.where(Invoice.created_at >= cutoff)
+            invoices = session.scalars(invoice_query.with_for_update(skip_locked=True)).all()
 
             queued_ids = [invoice.id for invoice in invoices]
             for invoice in invoices:

@@ -6,7 +6,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from dealercenter_agent.db.models import Base, Invoice, Tenant
+from dealercenter_agent.auth.backend import current_active_user
+from dealercenter_agent.db.models import Base, Invoice, ROLE_SUPERADMIN, Tenant, User
 from dealercenter_agent.ingestion import status as s
 from dealercenter_agent.web import app as app_module
 
@@ -47,10 +48,17 @@ def client(monkeypatch):
             )
         session.commit()
 
+    active_user = User(
+        email="test-active-user@test.com", hashed_password="x", is_active=True,
+        is_superuser=False, is_verified=True, role=ROLE_SUPERADMIN, tenant_id=None,
+    )
+    app_module.app.dependency_overrides[current_active_user] = lambda: active_user
+
     test_client = TestClient(app_module.app)
     test_client.fake_queue = fake_queue
     test_client.session_factory = session_factory
-    return test_client
+    yield test_client
+    app_module.app.dependency_overrides.clear()
 
 
 def test_bulk_run_queues_eligible_invoices_and_enqueues_jobs(client):

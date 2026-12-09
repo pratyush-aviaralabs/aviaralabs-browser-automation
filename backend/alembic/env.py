@@ -2,15 +2,12 @@ import sys
 from logging.config import fileConfig
 from pathlib import Path
 
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
-
 from alembic import context
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dealercenter_agent.config import DBConfig  # noqa: E402
-from dealercenter_agent.db.engine import normalize_database_url  # noqa: E402
+from dealercenter_agent.db.engine import get_engine, normalize_database_url  # noqa: E402
 from dealercenter_agent.db.models import Base  # noqa: E402
 
 # this is the Alembic Config object, which provides
@@ -67,16 +64,26 @@ def run_migrations_online() -> None:
     In this scenario we need to create an Engine
     and associate a connection with the context.
 
+    Builds the engine via db/engine.py's own get_engine() — the same
+    function the app uses — rather than a second, separately-configured
+    engine_from_config() call, so a connect-time detail like the
+    search_path override below (see DBConfig.database_schema's
+    docstring) can't silently diverge between the app and its
+    migrations.
     """
-    connectable = engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
+    cfg = DBConfig()
+    connectable = get_engine(cfg)
 
     with connectable.connect() as connection:
         context.configure(
-            connection=connection, target_metadata=target_metadata
+            connection=connection,
+            target_metadata=target_metadata,
+            # `or None` — a falsy-but-not-None value (an unset env var
+            # reads as "", not None) makes Alembic treat the version
+            # table as schema-qualified anyway, producing a mismatch
+            # against the real unscoped alembic_version table and a
+            # DuplicateTable error on the next migration run.
+            version_table_schema=cfg.database_schema or None,
         )
 
         with context.begin_transaction():

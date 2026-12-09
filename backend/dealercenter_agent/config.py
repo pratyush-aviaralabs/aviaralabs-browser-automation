@@ -31,12 +31,23 @@ class BrowserConfig(BaseSettings):
 class DBConfig(BaseSettings):
     """Connection details come straight from DATABASE_URL — Supabase in dev,
     Postgres/MySQL in prod. DB_BACKEND is a dialect label for behavior that
-    might ever need to branch on it; it is never used to build the URL."""
+    might ever need to branch on it; it is never used to build the URL.
+
+    database_schema (env DATABASE_SCHEMA) is for environments where this
+    app's tables share a Postgres instance/database with another,
+    unrelated application (confirmed 2026-12-09: the dev Supabase project
+    also hosts a separate Twilio-calling app's users/organizations/calls/
+    etc. tables in the same public schema) — set it there to isolate every
+    one of this app's own tables into a dedicated schema via engine.py's
+    schema_translate_map, with zero change to any model's __tablename__.
+    Leave unset (the default) wherever this app owns its database
+    outright, e.g. the Azure VM's dedicated browser-automation database."""
 
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
 
     db_backend: Literal["supabase", "postgresql", "mysql"] = "supabase"
     database_url: str = ""
+    database_schema: str | None = None
 
 
 class StorageConfig(BaseSettings):
@@ -52,6 +63,15 @@ class QueueConfig(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
 
+class AuthConfig(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="AUTH_", env_file=_ENV_FILE, extra="ignore")
+
+    jwt_secret: SecretStr = SecretStr("")
+    jwt_lifetime_seconds: int = 3600
+    google_client_id: str = ""
+    google_client_secret: str = ""
+
+
 class AppConfig:
     """Aggregates the four config slices. Each slice loads its own env vars
     independently (see each class's env_prefix), so this is just a
@@ -63,3 +83,4 @@ class AppConfig:
         self.db = DBConfig()
         self.storage = StorageConfig()
         self.queue = QueueConfig()
+        self.auth = AuthConfig()

@@ -85,6 +85,9 @@ class PlaywrightDriver(BrowserDriver):
     def click(self, selector: str) -> None:
         self._locator(selector).first.click()
 
+    def click_nth(self, selector: str, index: int) -> None:
+        self._locator(selector).nth(index).click()
+
     def force_click(self, selector: str) -> None:
         # click(force=True), NOT evaluate("el => el.click()") — confirmed
         # live (2026-11-18): the DOM .click() method fires an UNTRUSTED

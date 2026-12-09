@@ -15,6 +15,7 @@ class FakeBrowserDriver(BrowserDriver):
         self.filled: dict[str, str] = {}
         self.typed: dict[str, str] = {}
         self.clicks: list[str] = []
+        self.click_nth_calls: list[tuple[str, int]] = []
         self.submit_clicks: list[str] = []
         self.dismiss_called = False
         self.get_text_value = ""
@@ -56,6 +57,12 @@ class FakeBrowserDriver(BrowserDriver):
 
     def click(self, selector: str) -> None:
         self.clicks.append(selector)
+        if self.on_click:
+            self.on_click(selector)
+
+    def click_nth(self, selector: str, index: int) -> None:
+        self.clicks.append(selector)
+        self.click_nth_calls.append((selector, index))
         if self.on_click:
             self.on_click(selector)
 

@@ -56,6 +56,20 @@ class BrowserDriver(ABC):
     def click(self, selector: str) -> None: ...
 
     @abstractmethod
+    def click_nth(self, selector: str, index: int) -> None:
+        """Click the element at position `index` among every match of
+        selector, in DOM order — not just the first. Confirmed required
+        (2026-11-26): a selector shared by multiple visually-distinct
+        row types (e.g. SearchInvoiceTool's SEARCH_RESULT_ROW_SELECTOR,
+        which matches Inventory, Customer, AND Deal rows alike) means
+        plain click()'s .first can land on the wrong row entirely —
+        whichever one happens to render earliest in the DOM — even when
+        the caller has already correctly identified, via find_all_text,
+        which SPECIFIC row (by its index in that same selector's match
+        list) is the real one to act on."""
+        ...
+
+    @abstractmethod
     def force_click(self, selector: str) -> None:
         """A real, trusted click (same mechanism as an actual human
         click) that skips Playwright's own pre-click "is anything

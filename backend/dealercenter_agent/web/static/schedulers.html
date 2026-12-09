@@ -5,16 +5,19 @@
   <title>Browser Automation Agent — Schedulers</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="/theme.css">
+  <script src="/auth.js"></script>
+  <script>requireAuth();</script>
   <script src="/loading.js"></script>
 </head>
 <body class="h-full">
   <div class="sc-shell h-full">
     <aside class="sc-sidebar">
       <div class="sc-sidebar-brand">Browser Automation Agent</div>
-      <a href="/" class="sc-sidebar-link"><span class="num">1</span> Live Run</a>
-      <a href="/invoices.html" class="sc-sidebar-link"><span class="num">2</span> Invoices</a>
-      <a href="/workflow-runs.html" class="sc-sidebar-link"><span class="num">3</span> Workflow Runs</a>
-      <a href="/schedulers.html" class="sc-sidebar-link active"><span class="num">4</span> Schedulers</a>
+      <a href="/app-relay" class="sc-sidebar-link"><span class="num">1</span> Live Run</a>
+      <a href="/app-relay/invoices.html" class="sc-sidebar-link"><span class="num">2</span> Invoices</a>
+      <a href="/app-relay/workflow-runs.html" class="sc-sidebar-link"><span class="num">3</span> Workflow Runs</a>
+      <a href="/app-relay/schedulers.html" class="sc-sidebar-link active"><span class="num">4</span> Schedulers</a>
+      <a href="#" onclick="logout(); return false;" class="sc-sidebar-link" style="margin-top:auto;">Log out</a>
     </aside>
 
     <main class="sc-main flex flex-col gap-5 h-full">
@@ -43,7 +46,7 @@
             </div>
             <div>
               <label class="sc-label">Target status</label>
-              <select name="target_status" class="sc-select w-full">
+              <select id="target-status" name="target_status" class="sc-select w-full">
                 <option value="READY_FOR_PROCESSING">Ready for processing</option>
                 <option value="FAILED">Failed</option>
                 <option value="PROCESSED_BUT_NEED_TO_VALIDATE">Needs validation</option>
@@ -52,6 +55,10 @@
             <div>
               <label class="sc-label">Timezone</label>
               <select id="timezone-select" name="timezone" class="sc-select w-full"></select>
+            </div>
+            <div id="failure-cutoff-field" class="hidden">
+              <label class="sc-label">Failure cutoff (hours)</label>
+              <input id="failure-cutoff-hours" name="failure_cutoff_hours" type="number" min="1" value="30" class="sc-input w-full">
             </div>
           </div>
 
@@ -79,6 +86,7 @@
               <th>Name</th>
               <th>Frequency</th>
               <th>Target status</th>
+              <th>Failure cutoff (hrs)</th>
               <th>Occurrences</th>
               <th>Next run</th>
               <th>Last run</th>
@@ -103,6 +111,18 @@
     const formError = document.getElementById('form-error');
     const schedulerRows = document.getElementById('scheduler-rows');
     const timezoneSelect = document.getElementById('timezone-select');
+    const targetStatusSelect = document.getElementById('target-status');
+    const failureCutoffField = document.getElementById('failure-cutoff-field');
+    const failureCutoffInput = document.getElementById('failure-cutoff-hours');
+
+    // Failure cutoff only means anything for a FAILED-target scheduler
+    // (see schedulers.py's docstring) — hide/show the same way
+    // occurrence rows hide/show their WEEK/MONTH-only fields.
+    function refreshFailureCutoffVisibility() {
+      failureCutoffField.classList.toggle('hidden', targetStatusSelect.value !== 'FAILED');
+    }
+    targetStatusSelect.addEventListener('change', refreshFailureCutoffVisibility);
+    refreshFailureCutoffVisibility();
 
     // Populates the timezone dropdown from the backend's IANA-derived
     // US list, then auto-selects whatever the browser reports as the
@@ -110,7 +130,7 @@
     // already in the US list (e.g. a non-US visitor), so the default
     // is always correct for whoever is filling out the form.
     async function initTimezoneSelect() {
-      const resp = await fetch('/timezones');
+      const resp = await authFetch('/timezones');
       const data = await resp.json();
       timezoneSelect.innerHTML = '';
       for (const tz of data.items) {
@@ -224,6 +244,11 @@
           <td class="font-medium">${scheduler.name}</td>
           <td style="color: hsl(var(--muted-foreground));">${frequencySummary(scheduler)}</td>
           <td style="color: hsl(var(--muted-foreground));">${scheduler.target_status}</td>
+          <td>${
+            scheduler.target_status === 'FAILED'
+              ? `<input type="number" min="1" class="sc-input w-20 failure-cutoff-cell" value="${scheduler.failure_cutoff_hours ?? ''}" placeholder="none">`
+              : '<span style="color: hsl(var(--muted-foreground));">—</span>'
+          }</td>
           <td style="color: hsl(var(--muted-foreground));">${scheduler.occurrences.length}</td>
           <td style="color: hsl(var(--muted-foreground));">${fmtDateTime(scheduler.next_run_at)}</td>
           <td style="color: hsl(var(--muted-foreground));">${fmtDateTime(scheduler.last_run_at)}</td>
@@ -231,15 +256,27 @@
           <td><button class="delete-btn sc-btn sc-btn-destructive sc-btn-sm">Delete</button></td>
         `;
         row.querySelector('.toggle-active').addEventListener('change', async (e) => {
-          await fetch(`/schedulers/${scheduler.id}`, {
+          await authFetch(`/schedulers/${scheduler.id}`, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ is_active: e.target.checked }),
           });
           loadSchedulers();
         });
+        const cutoffCell = row.querySelector('.failure-cutoff-cell');
+        if (cutoffCell) {
+          cutoffCell.addEventListener('change', async (e) => {
+            const value = e.target.value ? parseInt(e.target.value, 10) : null;
+            await authFetch(`/schedulers/${scheduler.id}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ failure_cutoff_hours: value }),
+            });
+            loadSchedulers();
+          });
+        }
         row.querySelector('.delete-btn').addEventListener('click', async () => {
-          await fetch(`/schedulers/${scheduler.id}`, { method: 'DELETE' });
+          await authFetch(`/schedulers/${scheduler.id}`, { method: 'DELETE' });
           loadSchedulers();
         });
         schedulerRows.appendChild(row);
@@ -248,7 +285,7 @@
 
     async function loadSchedulers() {
       const stopLoading = showTableLoading(schedulerRows, 8);
-      const resp = await fetch('/schedulers');
+      const resp = await authFetch('/schedulers');
       const data = await resp.json();
       stopLoading();
       renderSchedulers(data.items);
@@ -260,11 +297,14 @@
       const payload = {
         name: form.elements.namedItem('name').value,
         frequency_unit: frequencyUnitSelect.value,
-        target_status: form.elements.namedItem('target_status').value,
+        target_status: targetStatusSelect.value,
         timezone: form.elements.namedItem('timezone').value || 'UTC',
         occurrences: collectOccurrences(),
       };
-      const resp = await fetch('/schedulers', {
+      if (targetStatusSelect.value === 'FAILED' && failureCutoffInput.value) {
+        payload.failure_cutoff_hours = parseInt(failureCutoffInput.value, 10);
+      }
+      const resp = await authFetch('/schedulers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -276,6 +316,7 @@
         return;
       }
       form.reset();
+      refreshFailureCutoffVisibility();
       const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (detected && Array.from(timezoneSelect.options).some((o) => o.value === detected)) {
         timezoneSelect.value = detected;
