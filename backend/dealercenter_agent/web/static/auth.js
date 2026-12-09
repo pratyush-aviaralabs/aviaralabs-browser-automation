@@ -23,3 +23,17 @@ function logout() {
   localStorage.removeItem("auth_token");
   window.location.href = "/login.html";
 }
+
+// Page shells (/app-relay, /invoices.html, etc.) are served without any
+// server-side auth check — the JWT lives in localStorage, invisible to
+// a plain GET navigation, so the server can't gate the page itself.
+// Call this at the top of every dashboard page instead: it redirects
+// immediately if no token is even present. A present-but-expired/
+// invalid token is still caught by authFetch's own 401 handling on
+// that page's first real API call — this only closes the gap for a
+// page (like Live Run) that doesn't necessarily make one on load.
+function requireAuth() {
+  if (!localStorage.getItem("auth_token")) {
+    window.location.href = "/login.html";
+  }
+}
