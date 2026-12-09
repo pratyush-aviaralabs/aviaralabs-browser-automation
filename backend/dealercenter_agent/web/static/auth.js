@@ -3,6 +3,26 @@
 // not a module — so authFetch/logout are callable as-is by each page's
 // existing inline scripts.
 
+// Google login lands the browser on /auth/google/callback, which the
+// backend's OAuthCallbackRedirectMiddleware turns into a redirect back
+// here with the token as a query param (it can't be delivered any other
+// way — there's no cookie, the token only ever lives in localStorage).
+// Runs immediately, before requireAuth() in the page's next <script>
+// tag, so a page landed on straight from Google doesn't get bounced to
+// /login.html for "having no token yet".
+(function captureOAuthToken() {
+  const params = new URLSearchParams(window.location.search);
+  const token = params.get("token");
+  if (!token) {
+    return;
+  }
+  localStorage.setItem("auth_token", token);
+  params.delete("token");
+  const query = params.toString();
+  const cleanUrl = window.location.pathname + (query ? "?" + query : "") + window.location.hash;
+  window.history.replaceState({}, "", cleanUrl);
+})();
+
 function authFetch(url, options) {
   options = options || {};
   const token = localStorage.getItem("auth_token");
