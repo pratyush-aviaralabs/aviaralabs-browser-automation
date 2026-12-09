@@ -97,6 +97,36 @@ def test_search_takes_inventory_path_when_both_inventory_and_deal_match(
     assert driver.click_nth_calls == [(SEARCH_RESULT_ROW_SELECTOR, 0)]
 
 
+def test_search_inventory_match_wins_even_when_deal_rows_are_ambiguous(
+    fake_driver_one_inventory_match_and_two_ambiguous_deal_rows,
+):
+    """Confirmed required (2026-12-09) — reproduces the exact live bug
+    for query "F42116"/invoice 241321: a clean single Inventory match
+    must resolve the search even when 2 Deal rows for the same vehicle
+    would otherwise be ambiguous on their own. Deal-row ambiguity is
+    never evaluated once Inventory has already resolved."""
+    driver = fake_driver_one_inventory_match_and_two_ambiguous_deal_rows
+    result = SearchInvoiceTool().run(driver, vin="KEF42116", stock_number=None)
+    assert result.status == ToolStatus.SUCCESS
+    assert result.data["match_type"] == "inventory"
+    assert result.data["also_matched_deal"] == "2 Deal rows (ambiguous, not acted on)"
+    # The Inventory row is at index 0 in this fixture.
+    assert driver.click_nth_calls == [(SEARCH_RESULT_ROW_SELECTOR, 0)]
+
+
+def test_search_fails_distinctly_on_ambiguous_deal_match_when_no_inventory(
+    fake_driver_zero_inventory_and_two_deal_matches,
+):
+    """Pins the relocated "0 Inventory, ambiguous Deal rows" branch after
+    the 2026-12-09 restructuring: with no Inventory row at all, 2 Deal
+    rows must still raise ambiguous, not silently pick one."""
+    with pytest.raises(StepFailure) as exc:
+        SearchInvoiceTool().run(
+            fake_driver_zero_inventory_and_two_deal_matches, vin="1FTFW1E81NFAG16336", stock_number=None
+        )
+    assert "2 Deal" in exc.value.reason
+
+
 def test_search_falls_back_to_stock_number_when_vin_tier_finds_nothing(
     fake_driver_falls_back_to_stock_number,
 ):
@@ -189,6 +219,28 @@ def test_search_ignores_customer_rows_and_still_resolves_the_real_deal_match(
 def test_search_reports_not_found_when_only_customer_rows_match(fake_driver_only_customer_rows):
     with pytest.raises(StepFailure) as exc:
         SearchInvoiceTool().run(fake_driver_only_customer_rows, vin=None, stock_number=None, po_number="21762")
+    assert exc.value.reason == "not found in inventory or deal"
+
+
+def test_search_ignores_prequal_row_and_still_resolves_the_real_inventory_match(
+    fake_driver_prequal_row_and_one_inventory_match,
+):
+    """Confirmed required (2026-12-09) — reproduces the exact live bug
+    for query "22196" (invoice S221258665): a PreQual row must NOT be
+    miscounted as Inventory. The single real Inventory match should
+    succeed normally."""
+    driver = fake_driver_prequal_row_and_one_inventory_match
+    result = SearchInvoiceTool().run(driver, vin=None, stock_number=None, po_number="22196")
+    assert result.status == ToolStatus.SUCCESS
+    assert result.data["match_type"] == "inventory"
+    # The real Inventory row is at index 0 in this fixture (PreQual is
+    # index 1) — confirms the Inventory row itself was clicked.
+    assert driver.click_nth_calls == [(SEARCH_RESULT_ROW_SELECTOR, 0)]
+
+
+def test_search_reports_not_found_when_only_prequal_rows_match(fake_driver_only_prequal_rows):
+    with pytest.raises(StepFailure) as exc:
+        SearchInvoiceTool().run(fake_driver_only_prequal_rows, vin=None, stock_number=None, po_number="22196")
     assert exc.value.reason == "not found in inventory or deal"
 
 

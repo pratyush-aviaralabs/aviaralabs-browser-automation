@@ -285,6 +285,22 @@ class CostAddTool(Tool):
                 self.name, f"unknown category {category!r} (expected one of {VALID_CATEGORIES})"
             )
 
+        # Confirmed required (2026-12-09), found in production (invoice
+        # 276077, 6 straight failures): on some vehicles, DealerCenter
+        # now shows an alert dialog over the vehicle detail page itself
+        # ("Don't change status to recon") from the moment it loads —
+        # <dc-features-inventory-vehicle-detail-alerts-dialog>,
+        # covering the Cost Adds link and timing out this tool's very
+        # first click. Nothing called dismiss_blocking_modals() between
+        # SearchInvoiceTool landing here and this click — same gap
+        # LoginTool already defends against at its own entry point.
+        # Best effort, not yet confirmed against this specific dialog's
+        # real close button live (unlike every other selector in this
+        # file) — reusing the existing generic close-button search +
+        # Escape-key fallback rather than inventing an unverified
+        # dialog-specific selector.
+        driver.dismiss_blocking_modals()
+
         driver.click(COST_ADDS_LINK_SELECTOR)
         if not driver.wait_visible(MODAL_OPEN_SELECTOR, timeout_ms=10000):
             raise StepFailure(self.name, "Cost Adds modal did not open")

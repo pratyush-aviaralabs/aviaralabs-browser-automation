@@ -283,6 +283,40 @@ def fake_driver_two_inventory_and_two_deal_matches() -> FakeBrowserDriver:
 
 
 @pytest.fixture
+def fake_driver_zero_inventory_and_two_deal_matches() -> FakeBrowserDriver:
+    """No Inventory row at all — Deal-row ambiguity is the real, final
+    answer here, not something to skip past."""
+    driver = FakeBrowserDriver()
+    driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
+        "Deal #: 1 ...",
+        "Deal #: 2 ...",
+    ]
+    return driver
+
+
+@pytest.fixture
+def fake_driver_one_inventory_match_and_two_ambiguous_deal_rows() -> FakeBrowserDriver:
+    """Confirmed live (2026-12-09), reproduced for query "F42116"
+    (invoice 241321): 1 clean Inventory row (Stock #: 22500, matching
+    this invoice's own stock_number) + 2 Deal rows for the same
+    vehicle/customer (REINALDO FLORES, both "Pending - Working Lead").
+    Before this fix, the Deal side's ambiguity (2 rows) was evaluated
+    and raised BEFORE the code ever checked that Inventory had already
+    resolved cleanly — this fixture proves Inventory now wins instead."""
+    driver = FakeBrowserDriver()
+    driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
+        "2019 FORD F250 SUPER DUTY CREW CAB XLT PICKUP 4D 6 3/4 FT\nLast 6 VIN: F42116\n"
+        "Status: In Inventory\nExt. Color: SILVER\nStock #: 22500\nMileage: 127839",
+        "Deal #: 16371\n2019 FORD F250 SUPER DU...\nLast 6 VIN: F42116\nREINALDO FLORES\n"
+        "104 STANFORD CIR\nStatus: Pending - Working Lead\nDeal Date: 12/3/2026",
+        "Deal #: 16370\n2019 FORD F250 SUPER DU...\nLast 6 VIN: F42116\nREINALDO FLORES\n"
+        "104 STANFORD CIR\nStatus: Pending - Working Lead\nDeal Date: 12/3/2026",
+    ]
+    driver.on_wait_visible = lambda sel, t: True
+    return driver
+
+
+@pytest.fixture
 def fake_driver_customer_rows_and_one_deal_match() -> FakeBrowserDriver:
     """Confirmed live (2026-11-25), reproduced for query "21762": 3
     Customer rows + 1 Deal row, 0 real Inventory rows. Before the
@@ -310,6 +344,37 @@ def fake_driver_only_customer_rows() -> FakeBrowserDriver:
         "ERIN PARIS\nLast 4 SSN:\nStatus: Working Deal\nHome: 2176225223\nCell: 2176225223\nWork:",
         "GARRETT CAMPBELL\nLast 4 SSN:\nStatus: Lost\nHome: 2176213650\nCell: 2176213650\nWork:",
         "ERIN PARIS\nLast 4 SSN:\nStatus: Lost\nHome: 2176225223\nCell: 2176225223\nWork:",
+    ]
+    return driver
+
+
+@pytest.fixture
+def fake_driver_prequal_row_and_one_inventory_match() -> FakeBrowserDriver:
+    """Confirmed live (2026-12-09), reproduced for query "22196"
+    (invoice S221258665): 1 real Inventory row + 1 PreQual row. Before
+    the PreQual-row fix, the PreQual row had neither the Deal nor
+    Customer marker and fell into Inventory by default, raising a
+    false "ambiguous match: 2 Inventory rows" — this fixture proves
+    the real, single Inventory match now succeeds instead."""
+    driver = FakeBrowserDriver()
+    driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
+        "2024 CHEVROLET SILVERADO 2500 HD CREW CAB LT PICKUP 4D 6 1...\nLast 6 VIN: 339667\n"
+        "Status: In Inventory\nExt. Color: WHITE\nStock #: 22196W\nMileage: 82162",
+        "PreQ #: 131768059\n2024 CHEVROLET SILVERA...\nDANIEL CARRASCO\n538 W STATE ST, RAWLINS, WY, 82301\n"
+        "Last 6 VIN: 339667",
+    ]
+    driver.on_wait_visible = lambda sel, t: True
+    return driver
+
+
+@pytest.fixture
+def fake_driver_only_prequal_rows() -> FakeBrowserDriver:
+    """Only a PreQual row — no real Inventory, Deal, or Customer match,
+    so this must report "not found", not "ambiguous"."""
+    driver = FakeBrowserDriver()
+    driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
+        "PreQ #: 131768059\n2024 CHEVROLET SILVERA...\nDANIEL CARRASCO\n538 W STATE ST, RAWLINS, WY, 82301\n"
+        "Last 6 VIN: 339667",
     ]
     return driver
 

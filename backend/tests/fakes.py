@@ -30,6 +30,7 @@ class FakeBrowserDriver(BrowserDriver):
         self.on_click: Callable[[str], None] | None = None
         self.on_wait_hidden: Callable[[str, int], bool] | None = None
         self.frame_selectors: list[str] = []
+        self.wait_hidden_calls: list[str] = []
 
     @property
     def frame_selector(self) -> str | None:
@@ -85,6 +86,7 @@ class FakeBrowserDriver(BrowserDriver):
         self.dismiss_called = True
 
     def wait_hidden(self, selector: str, timeout_ms: int = 2000) -> bool:
+        self.wait_hidden_calls.append(selector)
         if self.on_wait_hidden:
             return self.on_wait_hidden(selector, timeout_ms)
         return True
