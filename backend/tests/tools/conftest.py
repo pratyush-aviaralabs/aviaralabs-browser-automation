@@ -125,6 +125,36 @@ def fake_driver_url_lags_behind_redirect() -> FakeBrowserDriver:
 
 
 @pytest.fixture
+def fake_driver_stale_session_redirects_through_third_party_domain() -> FakeBrowserDriver:
+    """Reproduces a second, distinct live bug beyond the one modeled by
+    fake_driver_url_lags_behind_redirect above: a stale/expired saved
+    session's redirect doesn't land directly on AUTH_HOST — it passes
+    through an SSO/identity-provider domain first (confirmed live,
+    2026-12-09: a blank DealerCenter login form rendered at a URL that
+    never contained "auth.dealercenter.net" at the moment
+    _looks_logged_in() read it, so `AUTH_HOST not in current_url()` was
+    True and the tool wrongly declared reused_session=True while never
+    actually filling in real credentials).
+
+    The username field DOES reliably become visible (it's the actual
+    login form rendering) — current_url() never settles on AUTH_HOST at
+    all in this fixture, modeling a redirect chain that bypasses it
+    entirely. A correct implementation must trust the username field's
+    visibility over any current_url() heuristic."""
+    driver = FakeBrowserDriver()
+
+    def current_url() -> str:
+        return "https://dealercenter.us.auth0.com/u/login?state=abc123"
+
+    def on_wait_visible(selector: str, _timeout_ms: int) -> bool:
+        return selector == USERNAME_SELECTOR or selector == PASSWORD_SELECTOR
+
+    driver.current_url = current_url  # type: ignore[method-assign]
+    driver.on_wait_visible = on_wait_visible
+    return driver
+
+
+@pytest.fixture
 def fake_driver_one_inventory_match() -> FakeBrowserDriver:
     driver = FakeBrowserDriver()
     driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = ["2022 FORD F150 ... Last 6 VIN: G16336"]

@@ -69,10 +69,22 @@ class LoginTool(Tool):
         # race the redirect the same way a single current_url() read can.
         if driver.wait_visible(SEARCH_BOX_SELECTOR, timeout_ms=timeout_ms):
             return True
-        # No search box in time — only now, after having actually waited,
-        # is current_url() meaningful. Off the auth host with no search
-        # box is still treated as logged-in (a stale selector must not
-        # cost a real login — this part of the original fix still holds).
+        # No search box in time. Confirmed live (2026-12-09): a stale/
+        # expired saved session's redirect can pass through an SSO/
+        # identity-provider domain that never contains AUTH_HOST at all
+        # (not just a temporarily-stale pre-redirect read) — the
+        # `AUTH_HOST not in current_url()` check below then reads True
+        # forever, wrongly declaring reused_session=True while sitting
+        # on a blank, un-logged-in login form with no credentials ever
+        # filled in. The username field actually rendering is a far
+        # more reliable "we're on the login page" signal than any
+        # current_url() heuristic — check it before trusting the URL.
+        if driver.wait_visible(USERNAME_SELECTOR, timeout_ms=5000):
+            return False
+        # Neither signal appeared — genuinely ambiguous page state.
+        # Fall back to the URL heuristic as a last resort (a stale
+        # selector must not cost a real login — this part of the
+        # original fix still holds).
         return AUTH_HOST not in driver.current_url()
 
     def _looks_like_mfa(self, driver: BrowserDriver, timeout_ms: int = 10000) -> bool:

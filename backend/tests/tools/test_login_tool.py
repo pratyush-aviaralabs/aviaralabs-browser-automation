@@ -53,6 +53,30 @@ def test_login_does_not_trust_a_pre_redirect_url_read(fake_driver_url_lags_behin
     assert "username field not found" in exc.value.reason
 
 
+def test_login_does_not_trust_current_url_when_it_never_reaches_auth_host(
+    fake_driver_stale_session_redirects_through_third_party_domain,
+):
+    """Confirmed live (2026-12-09): a stale/expired saved session's
+    redirect passed through an SSO domain that never contained
+    AUTH_HOST, so `AUTH_HOST not in current_url()` wrongly read True
+    and the tool declared reused_session=True while sitting on a blank
+    login form with no credentials ever filled in. The username field
+    being visible must win over any current_url() heuristic."""
+    driver = fake_driver_stale_session_redirects_through_third_party_domain
+    with pytest.raises(StepFailure):
+        LoginTool().run(
+            driver,
+            username="u",
+            password="p",
+            mfa_code_provider=lambda: "000000",
+        )
+    # The real point of this test: it must have actually attempted a
+    # real login with real credentials, not short-circuited to a false
+    # reused_session=True.
+    assert driver.filled["#username"] == "u"
+    assert driver.filled["#password"] == "p"
+
+
 def test_login_raises_step_failure_on_malformed_mfa_code(fake_driver_requires_mfa):
     with pytest.raises(StepFailure) as exc:
         LoginTool().run(
