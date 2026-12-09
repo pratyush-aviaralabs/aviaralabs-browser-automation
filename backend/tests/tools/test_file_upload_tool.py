@@ -3,6 +3,8 @@ import pytest
 from dealercenter_agent.tools.base import StepFailure, ToolStatus
 from dealercenter_agent.tools.file_upload_tool import (
     BROWSE_BUTTON_SELECTOR,
+    FILES_TAB_SELECTOR,
+    LINGERING_OVERLAY_SELECTOR,
     MAX_FILE_SIZE_BYTES,
     FileUploadTool,
 )
@@ -33,6 +35,34 @@ def test_upload_clicks_browse_with_the_real_file(fake_driver_no_matching_files, 
     assert (BROWSE_BUTTON_SELECTOR, str(small_pdf)) in driver.uploaded_files
     assert result.data["uploaded_as"] == "invoice"
     assert result.data["category"] == "Others"
+
+
+def test_upload_waits_for_the_lingering_save_overlay_before_clicking_files_tab(
+    fake_driver_no_matching_files, small_pdf
+):
+    """Confirmed required (2026-12-09), found in production across 3
+    invoices / 11 straight failures: CostAddTool/VerifyCostAddTool had
+    already succeeded every time, and the actual cause was a leftover
+    .k-overlay backdrop (the save-confirmation dialog's own, still
+    mid-closing-animation) blocking the very first click this tool
+    makes."""
+    driver = fake_driver_no_matching_files
+    result = FileUploadTool().run(driver, local_pdf_path=str(small_pdf), invoice_number="110011350")
+    assert result.status == ToolStatus.SUCCESS
+    assert driver.wait_hidden_calls == [LINGERING_OVERLAY_SELECTOR]
+    assert driver.clicks[0] == FILES_TAB_SELECTOR, "the overlay wait isn't itself a click — Files tab is still first"
+
+
+def test_upload_proceeds_even_if_the_overlay_never_clears(fake_driver_no_matching_files, small_pdf):
+    """wait_hidden() returning False on timeout must not block the
+    tool outright — it's a best-effort wait, same as every other
+    wait_hidden/wait_visible call in this codebase; the click is still
+    attempted afterward rather than raising early."""
+    driver = fake_driver_no_matching_files
+    driver.on_wait_hidden = lambda sel, t: False
+    result = FileUploadTool().run(driver, local_pdf_path=str(small_pdf), invoice_number="110011350")
+    assert result.status == ToolStatus.SUCCESS
+    assert driver.clicks[0] == FILES_TAB_SELECTOR
 
 
 def test_upload_rejects_file_over_25mb(fake_driver_no_matching_files, oversized_pdf):

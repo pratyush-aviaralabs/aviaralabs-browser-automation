@@ -41,6 +41,23 @@ def test_cost_add_fills_repair_row_and_saves(fake_driver_cost_add_vendor_found):
     assert SAVE_CONFIRMATION_YES_SELECTOR in driver.clicks
 
 
+def test_cost_add_dismisses_blocking_modals_before_clicking_cost_adds(fake_driver_cost_add_vendor_found):
+    """Confirmed required (2026-12-09), found in production (invoice
+    276077, 6 straight failures): some vehicles show an alert dialog
+    over the page from load, blocking this tool's very first click.
+    dismiss_blocking_modals() must run before that click, not after."""
+    driver = fake_driver_cost_add_vendor_found
+    CostAddTool().run(
+        driver,
+        category="Repair",
+        cost=Decimal("270.00"),
+        invoice_date=date(2026, 11, 6),
+        vendor_name="Jensen Tire & Auto",
+        memo="276289",
+    )
+    assert driver.dismiss_called is True
+
+
 def test_cost_add_clean_close_with_no_prompt_is_still_success(fake_driver_cost_add_vendor_found):
     """If the direct in-dialog Save button already took effect, closing
     the dialog afterward has nothing unsaved to prompt about — no

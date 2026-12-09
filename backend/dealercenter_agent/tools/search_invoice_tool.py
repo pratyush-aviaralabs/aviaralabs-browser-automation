@@ -27,6 +27,18 @@ DEAL_TEXT_MARKER = "Deal #:"
 # ambiguity, and are never clicked — only Inventory and Deal results
 # are ever actionable here.
 CUSTOMER_TEXT_MARKER = "Last 4 SSN:"
+# Confirmed live (2026-12-09): a FOURTH category, PreQual, can also
+# turn up in the same dropdown — reproduced for query "22196"
+# (invoice S221258665): 1 real Inventory row + 1 PreQual row, and the
+# old code raised "ambiguous match: 2 Inventory rows" because the
+# PreQual row had neither the Deal nor Customer marker and fell into
+# Inventory by default. Every PreQual row's text contains this literal
+# marker (e.g. "PreQ #: 131768059\n2024 CHEVROLET SILVERA...\n538 W
+# STATE ST, RAWLINS, WY, 82301\nLast 6 VIN: 339667"), same reliable
+# substring-marker pattern as the others. PreQual rows are never
+# counted toward Inventory, Deal, or Customer, never raise ambiguity,
+# and are never clicked.
+PREQUAL_TEXT_MARKER = "PreQ #:"
 # Confirms the click actually landed on the vehicle detail page (where
 # Cost Info / Cost Adds live) — confirmed live.
 VEHICLE_DETAIL_LOADED_SELECTOR = "text=/Cost Info/i"
@@ -102,6 +114,10 @@ def _is_customer_row(text: str) -> bool:
     return CUSTOMER_TEXT_MARKER in text
 
 
+def _is_prequal_row(text: str) -> bool:
+    return PREQUAL_TEXT_MARKER in text
+
+
 class SearchInvoiceTool(Tool):
     """Four sequential search tiers: VIN last-6, then stock number, then
     PO number, then customer name — each one only tried if its field was
@@ -109,11 +125,12 @@ class SearchInvoiceTool(Tool):
     name tiers exist specifically for invoices with no VIN and no stock
     number (the two more reliable identifiers), per the same identify-
     this-vehicle-however-we-can intent as the VIN->stock fallback. Each
-    tier reads every result row (Inventory, Deal, AND Customer share one
-    selector, confirmed live — see SEARCH_RESULT_ROW_SELECTOR) and
-    classifies by content. Only Inventory and Deal rows are ever
-    actionable — Customer rows are recognized and discarded, never
-    counted toward either category (see CUSTOMER_TEXT_MARKER).
+    tier reads every result row (Inventory, Deal, Customer, AND PreQual
+    share one selector, confirmed live — see SEARCH_RESULT_ROW_SELECTOR)
+    and classifies by content. Only Inventory and Deal rows are ever
+    actionable — Customer and PreQual rows are recognized and
+    discarded, never counted toward either category (see
+    CUSTOMER_TEXT_MARKER, PREQUAL_TEXT_MARKER).
 
     - Exactly one Inventory match, no Deal match: click through,
       landing on the vehicle detail page (unchanged from before).
@@ -121,15 +138,24 @@ class SearchInvoiceTool(Tool):
       Deal -> Deal Details modal -> vehicle link -> Edit Vehicle modal,
       which is functionally the same vehicle-detail surface
       CostAddTool/FileUploadTool already work against.
-    - Both an Inventory AND a Deal match for the same query: confirmed
-      required (2026-11-21) — take the Inventory path, same as a plain
-      single-Inventory match. The Deal match is reported in the result
-      data but not acted on.
-    - More than one match within Inventory and/or Deal: ambiguous — the
-      failure message names every category that actually had more than
-      one match (e.g. "ambiguous match: 2 Inventory rows and 3 Deal
-      rows for query '21762'"), not just whichever check happened to
-      run first.
+    - Exactly one Inventory match, ANY number of Deal rows (zero, one,
+      or ambiguously many — confirmed required 2026-12-09, reproduced
+      live for query "F42116"/invoice 241321: 1 clean Inventory match
+      + 2 Deal rows for the same vehicle/customer): always take the
+      Inventory path. Deal-row ambiguity is never even evaluated once
+      Inventory has resolved — it's recorded in the result data
+      (also_matched_deal) but never blocks or gets acted on.
+    - More than one Inventory match: ambiguous, regardless of the Deal
+      side — the failure message also names the Deal count if that's
+      ALSO ambiguous (e.g. "ambiguous match: 2 Inventory rows and 3
+      Deal rows for query '21762'"), for transparency, but Inventory's
+      own ambiguity is reason enough to stop either way.
+    - Zero Inventory matches, more than one Deal match: ambiguous — only
+      reached at all once Inventory has nothing to offer.
+    - Zero Inventory matches, exactly one Deal match: click through the
+      Deal -> Deal Details modal -> vehicle link -> Edit Vehicle modal,
+      which is functionally the same vehicle-detail surface
+      CostAddTool/FileUploadTool already work against.
     - No Inventory or Deal match at all: "not found in inventory or
       deal" — transparent about having checked both, not just one."""
 
@@ -178,29 +204,40 @@ class SearchInvoiceTool(Tool):
         driver.wait_visible(SEARCH_RESULT_ROW_SELECTOR, timeout_ms=8000)
         all_rows = _read_rows_with_retry(driver, SEARCH_RESULT_ROW_SELECTOR)
 
-        # Customer rows are recognized and dropped entirely — never
-        # counted toward Inventory or Deal, never part of any ambiguity
-        # check, never clicked. See CUSTOMER_TEXT_MARKER's comment for
-        # why (live bug: they were previously miscounted as Inventory).
-        inventory_rows = [r for r in all_rows if not _is_deal_row(r) and not _is_customer_row(r)]
+        # Customer and PreQual rows are recognized and dropped entirely
+        # — never counted toward Inventory or Deal, never part of any
+        # ambiguity check, never clicked. See CUSTOMER_TEXT_MARKER's
+        # and PREQUAL_TEXT_MARKER's comments for why (live bugs: both
+        # were previously miscounted as Inventory).
+        inventory_rows = [
+            r for r in all_rows if not _is_deal_row(r) and not _is_customer_row(r) and not _is_prequal_row(r)
+        ]
         deal_rows = [r for r in all_rows if _is_deal_row(r)]
 
-        ambiguous_parts = []
+        # Confirmed required (2026-12-09), reproduced live for query
+        # "F42116" (invoice 241321): a single, clean Inventory match
+        # (Stock #: 22500, matching this invoice's own stock_number)
+        # alongside 2 Deal rows for the same vehicle/customer must
+        # still resolve via Inventory — the Deal side's ambiguity is
+        # never even evaluated once Inventory has already resolved to
+        # exactly one row. Only raise Inventory's own ambiguity here;
+        # Deal-row ambiguity is checked later, and only reached at all
+        # when Inventory found zero matches.
         if len(inventory_rows) > 1:
-            ambiguous_parts.append(f"{len(inventory_rows)} Inventory")
-        if len(deal_rows) > 1:
-            ambiguous_parts.append(f"{len(deal_rows)} Deal")
-        if ambiguous_parts:
+            ambiguous_parts = [f"{len(inventory_rows)} Inventory"]
+            if len(deal_rows) > 1:
+                ambiguous_parts.append(f"{len(deal_rows)} Deal")
             raise StepFailure(
                 self.name,
                 f"ambiguous match: {' and '.join(ambiguous_parts)} rows for query {query!r}",
             )
 
         if len(inventory_rows) == 1:
-            # Confirmed required (2026-11-21): when a Deal match is ALSO
-            # present for this same query, still take the Inventory path
-            # — don't hold/escalate. also_matched_deal records that for
-            # anyone auditing the run; it doesn't change the click path.
+            # Confirmed required (2026-11-21, extended 2026-12-09): when
+            # Deal row(s) are ALSO present for this same query — even
+            # ambiguously so (2+) — still take the Inventory path, don't
+            # hold/escalate. also_matched_deal records that for anyone
+            # auditing the run; it doesn't change the click path.
             #
             # click_nth, NOT click — confirmed required (2026-11-26):
             # SEARCH_RESULT_ROW_SELECTOR matches every row in the
@@ -221,8 +258,22 @@ class SearchInvoiceTool(Tool):
                     "match_type": "inventory",
                     "row_text": inventory_rows[0],
                     "query": query,
-                    "also_matched_deal": deal_rows[0] if deal_rows else None,
+                    "also_matched_deal": (
+                        deal_rows[0]
+                        if len(deal_rows) == 1
+                        else (f"{len(deal_rows)} Deal rows (ambiguous, not acted on)" if deal_rows else None)
+                    ),
                 },
+            )
+
+        # Only reached when Inventory found zero matches — Deal
+        # ambiguity never blocks a resolvable Inventory match (see
+        # above), but it's the real, final answer once Inventory can't
+        # offer one at all.
+        if len(deal_rows) > 1:
+            raise StepFailure(
+                self.name,
+                f"ambiguous match: {len(deal_rows)} Deal rows for query {query!r}",
             )
 
         if len(deal_rows) == 1:

@@ -28,6 +28,23 @@ BROWSE_BUTTON_SELECTOR = "button:has-text('Browse')"
 # our invoice-number check in the grid) — fires when a file with this
 # exact literal name was already uploaded. Confirmed live (2026-11-17).
 DUPLICATE_FILENAME_ERROR_SELECTOR = "text=/There is already a file named/i"
+# Confirmed required (2026-12-09), found in production across 3
+# invoices / 11 straight failures (276865, 276922, I006261): the real
+# cause of every one of them was the SAME timeout on this tool's very
+# first click — "Locator.click: Timeout 30000ms exceeded ... <div
+# class="k-overlay ng-tns-c... ng-trigger-overlayAppear ng-animating">
+# from <dc-ui-app-common> subtree intercepts pointer events". CostAddTool/
+# VerifyCostAddTool had already succeeded every single time; this is
+# the save-confirmation dialog's own backdrop, still mid-closing-
+# animation, lingering just long enough to intercept the Files-tab
+# click that comes right after. Not a dialog with a button to press —
+# a bare backdrop with no content of its own — so dismiss_blocking_modals()
+# (which looks for a close BUTTON inside a dialog) is the wrong tool
+# for this; waiting for it to actually finish closing is. Safe to call
+# unconditionally even when no overlay is present at all: Playwright's
+# wait_for(state="hidden") on a selector matching zero elements
+# resolves immediately rather than waiting out the full timeout.
+LINGERING_OVERLAY_SELECTOR = ".k-overlay"
 
 
 def all_file_names(driver: BrowserDriver, max_pages: int = MAX_GRID_PAGES) -> list[str]:
@@ -122,6 +139,11 @@ class FileUploadTool(Tool):
                 self.name,
                 f"{local_pdf_path} is {size} bytes, over the 25MB limit ({MAX_FILE_SIZE_BYTES})",
             )
+
+        # See LINGERING_OVERLAY_SELECTOR's comment — the real fix for
+        # 3 invoices' worth of production failures, all the exact same
+        # timeout on the very next line.
+        driver.wait_hidden(LINGERING_OVERLAY_SELECTOR, timeout_ms=10000)
 
         driver.click(FILES_TAB_SELECTOR)
         if not driver.wait_visible(EXISTING_FILE_NAME_SELECTOR, timeout_ms=10000):
