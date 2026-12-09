@@ -1,7 +1,12 @@
 import pytest
 
 from dealercenter_agent.tools.base import StepFailure, ToolStatus
-from dealercenter_agent.tools.login_tool import MFA_CODE_SELECTOR, LoginTool
+from dealercenter_agent.tools.login_tool import (
+    EMAIL_METHOD_OPTION_SELECTOR,
+    MFA_CODE_SELECTOR,
+    TRY_ANOTHER_METHOD_SELECTOR,
+    LoginTool,
+)
 
 
 def test_login_reuses_valid_saved_session(fake_driver_already_logged_in):
@@ -75,6 +80,44 @@ def test_login_does_not_trust_current_url_when_it_never_reaches_auth_host(
     # reused_session=True.
     assert driver.filled["#username"] == "u"
     assert driver.filled["#password"] == "p"
+
+
+def test_login_switches_from_sms_to_email_mfa_when_offered(fake_driver_mfa_switches_sms_to_email):
+    """Confirmed live (2026-12-09): MFA can first present as SMS. The
+    tool must click through "Try another method" -> "Email" and wait
+    for the email challenge's code field before filling in the
+    provided code, rather than trying to fill a code into the SMS
+    screen."""
+    driver = fake_driver_mfa_switches_sms_to_email
+    result = LoginTool().run(
+        driver,
+        username="u",
+        password="p",
+        mfa_code_provider=lambda: "123456",
+    )
+    assert result.status == ToolStatus.SUCCESS
+    assert result.data["reused_session"] is False
+    assert driver.clicks.index(TRY_ANOTHER_METHOD_SELECTOR) < driver.clicks.index(EMAIL_METHOD_OPTION_SELECTOR)
+    assert driver.filled[MFA_CODE_SELECTOR] == "123456"
+
+
+def test_login_falls_back_to_sms_when_no_method_switch_offered(
+    fake_driver_mfa_sms_with_no_method_switch_offered,
+):
+    """Some accounts may not offer SMS->Email switching at all — the
+    tool must fall through to the existing plain-SMS flow instead of
+    erroring."""
+    driver = fake_driver_mfa_sms_with_no_method_switch_offered
+    result = LoginTool().run(
+        driver,
+        username="u",
+        password="p",
+        mfa_code_provider=lambda: "123456",
+    )
+    assert result.status == ToolStatus.SUCCESS
+    assert TRY_ANOTHER_METHOD_SELECTOR not in driver.clicks
+    assert EMAIL_METHOD_OPTION_SELECTOR not in driver.clicks
+    assert driver.filled[MFA_CODE_SELECTOR] == "123456"
 
 
 def test_login_raises_step_failure_on_malformed_mfa_code(fake_driver_requires_mfa):

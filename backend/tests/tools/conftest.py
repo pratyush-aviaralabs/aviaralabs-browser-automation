@@ -3,9 +3,11 @@ import pytest
 from dealercenter_agent.tools.login_tool import (
     AUTH_HOST,
     BASE_URL,
+    EMAIL_METHOD_OPTION_SELECTOR,
     MFA_CODE_SELECTOR,
     PASSWORD_SELECTOR,
     SEARCH_BOX_SELECTOR,
+    TRY_ANOTHER_METHOD_SELECTOR,
     USERNAME_SELECTOR,
 )
 from dealercenter_agent.tools.search_invoice_tool import (
@@ -92,6 +94,67 @@ def fake_driver_requires_mfa() -> FakeBrowserDriver:
 @pytest.fixture
 def fake_driver_always_rejects_mfa() -> FakeBrowserDriver:
     return _stage_machine_driver(mfa_accepts=False)
+
+
+def _email_switch_driver(*, try_another_method_offered: bool) -> FakeBrowserDriver:
+    """Confirmed live (2026-12-09): MFA can first present as SMS, with a
+    "Try another method" link that leads to a method-selection screen
+    (SMS / Email), then an email-challenge screen using the SAME
+    MFA_CODE_SELECTOR markup as the SMS screen. Models that full chain
+    when try_another_method_offered=True; when False, the SMS screen
+    never offers a method switch at all, so the tool must fall through
+    to the existing plain-SMS flow rather than erroring."""
+    state = {"stage": "login_page"}
+    driver = FakeBrowserDriver()
+    driver.get_text_value = ""
+
+    def on_submit(_selector: str) -> None:
+        if state["stage"] == "login_page":
+            state["stage"] = "mfa_sms_page"
+            driver.get_text_value = "We've sent a text message to +1 ***-***-0774"
+        elif state["stage"] in ("mfa_sms_page", "mfa_email_page"):
+            state["stage"] = "dashboard"
+
+    def on_click(selector: str) -> None:
+        if state["stage"] == "mfa_sms_page" and selector == TRY_ANOTHER_METHOD_SELECTOR:
+            state["stage"] = "mfa_method_select_page"
+        elif state["stage"] == "mfa_method_select_page" and selector == EMAIL_METHOD_OPTION_SELECTOR:
+            state["stage"] = "mfa_email_page"
+            driver.get_text_value = "We've sent an email to case***@tail***"
+
+    def on_wait_visible(selector: str, _timeout_ms: int) -> bool:
+        stage = state["stage"]
+        if stage == "login_page":
+            return selector in (USERNAME_SELECTOR, PASSWORD_SELECTOR)
+        if stage == "mfa_sms_page":
+            if selector == MFA_CODE_SELECTOR:
+                return True
+            if selector == TRY_ANOTHER_METHOD_SELECTOR:
+                return try_another_method_offered
+            return False
+        if stage == "mfa_method_select_page":
+            return selector == EMAIL_METHOD_OPTION_SELECTOR
+        if stage == "mfa_email_page":
+            return selector == MFA_CODE_SELECTOR
+        if stage == "dashboard":
+            return "search" in selector.lower()
+        return False
+
+    driver.current_url = lambda: BASE_URL  # type: ignore[method-assign]
+    driver.on_click_submit_near = on_submit
+    driver.on_click = on_click
+    driver.on_wait_visible = on_wait_visible
+    return driver
+
+
+@pytest.fixture
+def fake_driver_mfa_switches_sms_to_email() -> FakeBrowserDriver:
+    return _email_switch_driver(try_another_method_offered=True)
+
+
+@pytest.fixture
+def fake_driver_mfa_sms_with_no_method_switch_offered() -> FakeBrowserDriver:
+    return _email_switch_driver(try_another_method_offered=False)
 
 
 @pytest.fixture
