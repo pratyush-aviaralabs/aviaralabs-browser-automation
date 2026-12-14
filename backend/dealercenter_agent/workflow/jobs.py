@@ -6,18 +6,20 @@ one invoice at a time (SimpleWorker, same reasoning as ingestion's
 worker) instead of a human clicking Run on the Live Run page per
 invoice.
 
-Unlike the interactive pipeline, this never handles MFA — there's no
-human watching a headless job. If the saved session has expired and
-DealerCenter challenges for MFA, the job fails fast with a clear reason
-pointing at "Login / Refresh Session" rather than hanging forever
-waiting for a code nobody can supply."""
+There's no human watching a headless job, so MFA goes through the
+connected Gmail inbox only (GmailMfaCodeProvider) — no manual fallback
+exists here. If Gmail isn't connected, or doesn't produce a code in
+time, the job fails fast with a clear reason pointing at the
+Integrations page rather than hanging forever waiting for a code
+nobody can supply."""
 
-import os
 import time
 from datetime import datetime, timezone
 
+from ..automation.gmail_mfa import GmailMfaCodeProvider
 from ..automation.playwright_driver import create_playwright_driver
 from ..config import DBConfig
+from ..db.dealer_credentials import get_dealercenter_credentials
 from ..db.engine import get_session_factory
 from ..db.models import Invoice, ToolRun, Workflow, WorkflowRun, WorkflowStep
 from ..ingestion import status as s
@@ -47,14 +49,6 @@ WORKFLOW_STEP_NAMES = [
     "FileUploadTool",
     "VerifyFileUploadTool",
 ]
-
-
-def _no_human_mfa_provider() -> str:
-    raise StepFailure(
-        "LoginTool",
-        "MFA challenge — no human available in headless mode. Run 'Login / Refresh Session' on "
-        "the Live Run page first, then retry this invoice.",
-    )
 
 
 def _get_or_create_workflow(session) -> Workflow:
@@ -221,13 +215,14 @@ def process_workflow_run(invoice_id: int) -> None:
 
             try:
                 with create_playwright_driver(headless=True, storage_state=_load_saved_state()) as driver:
+                    username, password = get_dealercenter_credentials(_SESSION_FACTORY)
                     login_result = tracker.run_step(
                         "LoginTool",
                         lambda: LoginTool().run(
                             driver,
-                            username=os.environ["DEALER_CENTER_USERNAME"],
-                            password=os.environ["DEALER_CENTER_PASSWORD"],
-                            mfa_code_provider=_no_human_mfa_provider,
+                            username=username,
+                            password=password,
+                            mfa_code_provider=GmailMfaCodeProvider(emit=lambda payload: None, session_factory=_SESSION_FACTORY),
                         ),
                     )
 

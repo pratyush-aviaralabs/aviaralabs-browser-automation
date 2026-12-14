@@ -12,7 +12,6 @@ version of this did) throws away the exact page a human needs to look at
 to find the real selector. Now the failure state IS the inspectable
 state — no separate Inspector session needed to see what went wrong."""
 
-import os
 import queue
 import threading
 import time
@@ -23,8 +22,10 @@ from typing import Callable
 
 from dotenv import load_dotenv
 
+from ..automation.gmail_mfa import GmailMfaCodeProvider
 from ..automation.playwright_driver import create_playwright_driver
 from ..automation.session_state import load_saved_state, save_state
+from ..db.dealer_credentials import get_dealercenter_credentials
 from ..queue.session_lock import release_session_lock, try_acquire_session_lock
 from ..tools.base import StepFailure, ToolStatus
 from ..tools.cost_add_tool import CostAddTool
@@ -86,6 +87,25 @@ class MfaWaiter:
         code = self._code
         self._code = None
         return code or ""
+
+
+class GmailThenManualMfaProvider:
+    """The actual mfa_code_provider LoginTool receives for every live
+    run. Emits mfa_checking_gmail first so the UI can show that state
+    instead of looking hung; only falls through to manual_waiter's
+    mfa_required prompt if Gmail didn't come through in time."""
+
+    def __init__(self, emit: EventSink, manual_waiter: MfaWaiter):
+        self._emit = emit
+        self._gmail = GmailMfaCodeProvider(emit=emit)
+        self._manual = manual_waiter
+
+    def __call__(self) -> str:
+        self._emit({"type": "mfa_checking_gmail"})
+        try:
+            return self._gmail()
+        except TimeoutError:
+            return self._manual()
 
 
 def _load_saved_state() -> dict | None:
@@ -154,14 +174,15 @@ def _run_step(emit: EventSink, tool_name: str, fn):
 
 
 def _login(driver, emit: EventSink, mfa_waiter: MfaWaiter) -> bool:
+    username, password = get_dealercenter_credentials()
     result = _run_step(
         emit,
         "LoginTool",
         lambda: LoginTool().run(
             driver,
-            username=os.environ["DEALER_CENTER_USERNAME"],
-            password=os.environ["DEALER_CENTER_PASSWORD"],
-            mfa_code_provider=mfa_waiter,
+            username=username,
+            password=password,
+            mfa_code_provider=GmailThenManualMfaProvider(emit=emit, manual_waiter=mfa_waiter),
         ),
     )
     if result is None:

@@ -262,7 +262,7 @@ def test_mfa_challenge_in_headless_mode_fails_fast(db, monkeypatch):
         assert invoice.status == s.FAILED
         run = session.scalars(select(WorkflowRun).where(WorkflowRun.invoice_id == invoice_id)).one()
         steps = session.scalars(select(ToolRun).where(ToolRun.workflow_run_id == run.id)).all()
-        assert "Login / Refresh Session" in steps[0].output_json["reason"]
+        assert "Gmail not connected" in steps[0].output_json["reason"]
 
 
 def test_session_lock_already_held_marks_invoice_failed_without_workflow_run(db, monkeypatch, callback_calls):
