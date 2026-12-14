@@ -200,3 +200,9 @@ def test_test_endpoint_reports_no_match_when_nothing_found(client, db_session, m
     resp = client.post("/integrations/gmail/test").json()
     assert resp["profile_email"] == "software@aviaralabs.com"
     assert resp["latest_match"] is None
+
+
+def test_test_endpoint_returns_a_clean_error_when_not_connected(client):
+    resp = client.post("/integrations/gmail/test")
+    assert resp.status_code == 400
+    assert "not connected" in resp.json()["detail"].lower()

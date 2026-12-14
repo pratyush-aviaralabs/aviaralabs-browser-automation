@@ -8,7 +8,7 @@ reasoning as web/organizations.py."""
 from datetime import datetime, timezone
 
 import httpx
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from httpx_oauth.clients.google import GoogleOAuth2
 from pydantic import BaseModel
@@ -134,6 +134,8 @@ def gmail_disconnect(actor: User = Depends(require_superadmin)):
 def gmail_test(actor: User = Depends(require_superadmin)):
     with _SESSION_FACTORY() as session:
         row = session.query(GmailMfaConnection).first()
+    if row is None:
+        raise HTTPException(status_code=400, detail="Gmail is not connected — connect it first.")
 
     provider = GmailMfaCodeProvider(emit=lambda payload: None, session_factory=_SESSION_FACTORY)
     access_token = provider._ensure_fresh_token(row)

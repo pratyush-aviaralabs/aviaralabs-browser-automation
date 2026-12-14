@@ -27,6 +27,16 @@ GMAIL_SUBJECT = "Your authentication code"
 MFA_CODE_RE = re.compile(r"code is:\s*\n*\s*(\d{6})", re.IGNORECASE)
 GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 
+# Confirmed via code review (2026-12-14): internalDate is stamped by
+# Google's server, call_start_ms by this host's local clock — with no
+# tolerance, a host running even slightly ahead of Google rejects a
+# genuinely fresh code forever, degrading to silent fallback (live) or
+# failure (headless) with no diagnostic. A few seconds comfortably
+# covers normal NTP-synced drift without meaningfully reopening the
+# window for re-returning an already-tried code (still blocked by
+# _consumed_ids regardless of this tolerance).
+CLOCK_SKEW_TOLERANCE_MS = 5000
+
 _MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 
 
@@ -122,7 +132,7 @@ class GmailMfaCodeProvider:
                 if not is_dealercenter_mfa_email(sender, subject):
                     continue
                 body, internal_date_ms = fetch_message_body_and_date(access_token, message_id)
-                if internal_date_ms <= call_start_ms:
+                if internal_date_ms <= call_start_ms - CLOCK_SKEW_TOLERANCE_MS:
                     continue
                 code = extract_code(body)
                 if code is None:
