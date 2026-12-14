@@ -32,6 +32,7 @@ from ..queue.session_lock import release_all_held_locks
 from ..workflow.jobs import process_workflow_run
 from .auth import invalid_oauth_login_handler, router as auth_router
 from .oauth_redirect import OAuthCallbackRedirectMiddleware
+from .gmail_integration import router as gmail_integration_router
 from .organizations import router as organizations_router
 from .runner import MfaWaiter, run_inspector_session, run_login_refresh_session, run_pipeline
 from .schedulers import router as schedulers_router
@@ -44,6 +45,7 @@ app.include_router(schedulers_router)
 app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(organizations_router)
+app.include_router(gmail_integration_router)
 app.add_exception_handler(InvalidOAuthLoginError, invalid_oauth_login_handler)
 app.add_middleware(OAuthCallbackRedirectMiddleware)
 
