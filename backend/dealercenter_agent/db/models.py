@@ -292,3 +292,34 @@ class OAuthAccount(SQLAlchemyBaseOAuthAccountTable[int], Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+
+
+class GmailMfaConnection(Base):
+    """Singleton in practice (one shared DealerCenter account, one
+    inbox) — enforced by the service layer always operating on the
+    single existing row, not a DB constraint, same spirit as the
+    single global DEALER_CENTER_USERNAME/PASSWORD."""
+
+    __tablename__ = "gmail_mfa_connections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    connected_email: Mapped[str] = mapped_column(String(320))
+    access_token: Mapped[str] = mapped_column(String(2048))
+    refresh_token: Mapped[str] = mapped_column(String(2048))
+    token_expires_at: Mapped[datetime] = mapped_column(DateTime)
+    connected_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    connected_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class DealerCenterCredentials(Base):
+    """Singleton, same spirit as GmailMfaConnection. Write-only from
+    the UI's perspective — the password is never read back out through
+    any API response, only ever overwritten."""
+
+    __tablename__ = "dealercenter_credentials"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(320))
+    password: Mapped[str] = mapped_column(String(1024))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)

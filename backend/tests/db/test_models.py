@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -6,7 +6,9 @@ from dealercenter_agent.config import DBConfig
 from dealercenter_agent.db.engine import get_engine, get_session_factory
 from dealercenter_agent.db.models import (
     Base,
+    DealerCenterCredentials,
     Escalation,
+    GmailMfaConnection,
     Invoice,
     ROLE_ADMIN,
     ROLE_SUPERADMIN,
@@ -167,3 +169,24 @@ def test_escalation_links_to_workflow_run(db_session):
     db_session.commit()
 
     assert db_session.get(Escalation, esc.id).workflow_run_id == run.id
+
+
+def test_gmail_mfa_connection_round_trip(db_session):
+    conn = GmailMfaConnection(
+        connected_email="software@aviaralabs.com",
+        access_token="at-1", refresh_token="rt-1",
+        token_expires_at=datetime(2026, 12, 10, 12, 0),
+    )
+    db_session.add(conn)
+    db_session.commit()
+    fetched = db_session.get(GmailMfaConnection, conn.id)
+    assert fetched.connected_email == "software@aviaralabs.com"
+
+
+def test_dealercenter_credentials_round_trip(db_session):
+    creds = DealerCenterCredentials(username="dc-user", password="dc-pass")
+    db_session.add(creds)
+    db_session.commit()
+    fetched = db_session.get(DealerCenterCredentials, creds.id)
+    assert fetched.username == "dc-user"
+    assert fetched.password == "dc-pass"
