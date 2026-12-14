@@ -44,7 +44,19 @@ DUPLICATE_FILENAME_ERROR_SELECTOR = "text=/There is already a file named/i"
 # unconditionally even when no overlay is present at all: Playwright's
 # wait_for(state="hidden") on a selector matching zero elements
 # resolves immediately rather than waiting out the full timeout.
+#
+# Confirmed required (2026-12-15): a single wait_hidden(10s)+click did
+# NOT actually fix this — production kept hitting the identical timeout
+# at a high rate on Dec 10/11/12, well after the above fix shipped,
+# because wait_hidden's own result was discarded: even when it already
+# timed out, the code clicked anyway and ate Playwright's own 30s retry
+# on the same still-blocked element before failing outright. The
+# overlay evidently outlasts a single 10s wait under real batch load —
+# retrying the wait+click sequence (see FILES_TAB_CLICK_MAX_ATTEMPTS)
+# gives it more total chances to clear instead of failing on the very
+# first miss.
 LINGERING_OVERLAY_SELECTOR = ".k-overlay"
+FILES_TAB_CLICK_MAX_ATTEMPTS = 3
 
 
 def all_file_names(driver: BrowserDriver, max_pages: int = MAX_GRID_PAGES) -> list[str]:
@@ -140,12 +152,25 @@ class FileUploadTool(Tool):
                 f"{local_pdf_path} is {size} bytes, over the 25MB limit ({MAX_FILE_SIZE_BYTES})",
             )
 
-        # See LINGERING_OVERLAY_SELECTOR's comment — the real fix for
-        # 3 invoices' worth of production failures, all the exact same
-        # timeout on the very next line.
-        driver.wait_hidden(LINGERING_OVERLAY_SELECTOR, timeout_ms=10000)
-
-        driver.click(FILES_TAB_SELECTOR)
+        # See LINGERING_OVERLAY_SELECTOR's comment — retrying the
+        # wait+click sequence instead of a single attempt, since the
+        # overlay has been confirmed in production to sometimes outlast
+        # one 10s wait.
+        last_exc: Exception | None = None
+        for _ in range(FILES_TAB_CLICK_MAX_ATTEMPTS):
+            driver.wait_hidden(LINGERING_OVERLAY_SELECTOR, timeout_ms=10000)
+            try:
+                driver.click(FILES_TAB_SELECTOR)
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+        if last_exc is not None:
+            raise StepFailure(
+                self.name,
+                f"Files tab click blocked by a lingering overlay after "
+                f"{FILES_TAB_CLICK_MAX_ATTEMPTS} attempts: {last_exc}",
+            )
         if not driver.wait_visible(EXISTING_FILE_NAME_SELECTOR, timeout_ms=10000):
             raise StepFailure(self.name, "Files tab did not load")
 

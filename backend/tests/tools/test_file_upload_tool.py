@@ -3,6 +3,7 @@ import pytest
 from dealercenter_agent.tools.base import StepFailure, ToolStatus
 from dealercenter_agent.tools.file_upload_tool import (
     BROWSE_BUTTON_SELECTOR,
+    FILES_TAB_CLICK_MAX_ATTEMPTS,
     FILES_TAB_SELECTOR,
     LINGERING_OVERLAY_SELECTOR,
     MAX_FILE_SIZE_BYTES,
@@ -63,6 +64,47 @@ def test_upload_proceeds_even_if_the_overlay_never_clears(fake_driver_no_matchin
     result = FileUploadTool().run(driver, local_pdf_path=str(small_pdf), invoice_number="110011350")
     assert result.status == ToolStatus.SUCCESS
     assert driver.clicks[0] == FILES_TAB_SELECTOR
+
+
+def test_upload_retries_the_files_tab_click_if_blocked_by_a_lingering_overlay(
+    fake_driver_no_matching_files, small_pdf
+):
+    """Confirmed required (2026-12-15): production evidence (Dec 10-12,
+    well after the Dec-9 wait_hidden fix landed) showed the SAME
+    Locator.click timeout on this exact click recurring at a high rate
+    — the overlay was outlasting a single wait_hidden+click attempt.
+    A blocked click must be retried (wait for the overlay again, then
+    try again), not treated as fatal on the very first miss."""
+    driver = fake_driver_no_matching_files
+    state = {"attempts": 0}
+
+    def flaky_files_tab_click(selector):
+        if selector == FILES_TAB_SELECTOR:
+            state["attempts"] += 1
+            if state["attempts"] < 3:
+                raise Exception("Locator.click: Timeout 30000ms exceeded.")
+
+    driver.on_click = flaky_files_tab_click
+    result = FileUploadTool().run(driver, local_pdf_path=str(small_pdf), invoice_number="110011350")
+    assert result.status == ToolStatus.SUCCESS
+    assert state["attempts"] == 3
+    assert driver.wait_hidden_calls == [LINGERING_OVERLAY_SELECTOR] * 3
+
+
+def test_upload_fails_clearly_after_exhausting_files_tab_click_retries(
+    fake_driver_no_matching_files, small_pdf
+):
+    driver = fake_driver_no_matching_files
+
+    def always_blocked_files_tab_click(selector):
+        if selector == FILES_TAB_SELECTOR:
+            raise Exception("Locator.click: Timeout 30000ms exceeded.")
+
+    driver.on_click = always_blocked_files_tab_click
+    with pytest.raises(StepFailure) as exc:
+        FileUploadTool().run(driver, local_pdf_path=str(small_pdf), invoice_number="110011350")
+    assert "lingering overlay" in exc.value.reason.lower()
+    assert len(driver.wait_hidden_calls) == FILES_TAB_CLICK_MAX_ATTEMPTS
 
 
 def test_upload_rejects_file_over_25mb(fake_driver_no_matching_files, oversized_pdf):
