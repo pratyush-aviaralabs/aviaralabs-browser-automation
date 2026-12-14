@@ -174,7 +174,10 @@ def test_post_updates_existing_row_rather_than_duplicating(client, db_session):
 # --- Gmail status / disconnect ---
 
 def test_gmail_status_reports_not_connected(client):
-    assert client.get("/integrations/gmail/status").json() == {"connected": False, "email": None, "connected_at": None}
+    assert client.get("/integrations/gmail/status").json() == {
+        "connected": False, "email": None, "connected_at": None,
+        "needs_reconnect": False, "token_expires_at": None,
+    }
 
 
 def test_gmail_status_reports_connected(client, db_session):
@@ -183,6 +186,18 @@ def test_gmail_status_reports_connected(client, db_session):
     status = client.get("/integrations/gmail/status").json()
     assert status["connected"] is True
     assert status["email"] == "software@aviaralabs.com"
+    assert status["needs_reconnect"] is False
+    assert status["token_expires_at"] == "2030-01-01T00:00:00"
+
+
+def test_gmail_status_reports_needs_reconnect(client, db_session):
+    db_session.add(GmailMfaConnection(
+        connected_email="software@aviaralabs.com", access_token="a", refresh_token="r",
+        token_expires_at=datetime(2020, 1, 1), needs_reconnect=True,
+    ))
+    db_session.commit()
+    status = client.get("/integrations/gmail/status").json()
+    assert status["needs_reconnect"] is True
 
 
 def test_disconnect_deletes_the_row_even_if_google_revoke_fails(client, db_session, monkeypatch):

@@ -105,7 +105,10 @@ class GmailThenManualMfaProvider:
         self._emit({"type": "mfa_checking_gmail"})
         try:
             return self._gmail()
-        except TimeoutError:
+        except Exception:
+            # Not just TimeoutError — a revoked/expired Gmail connection
+            # raises an OAuth error out of the refresh call, and that
+            # must fall back to manual entry too, never crash the login.
             return self._manual()
 
 

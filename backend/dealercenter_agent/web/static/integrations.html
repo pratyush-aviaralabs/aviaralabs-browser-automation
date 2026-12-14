@@ -72,7 +72,11 @@
       if (resp.status === 403) return showForbidden();
       const data = await resp.json();
       if (data.connected) {
-        gmailStatusEl.textContent = `Connected as ${data.email} since ${new Date(data.connected_at).toLocaleString()}`;
+        const expiry = data.token_expires_at ? ` — token expires ${new Date(data.token_expires_at).toLocaleString()}` : '';
+        const warning = data.needs_reconnect
+          ? ` <span style="color: hsl(var(--destructive));">— Gmail revoked access, please reconnect</span>`
+          : '';
+        gmailStatusEl.innerHTML = `Connected as ${data.email} since ${new Date(data.connected_at).toLocaleString()}${expiry}${warning}`;
         gmailConnectBtn.textContent = 'Reconnect';
         gmailDisconnectBtn.classList.remove('hidden');
         gmailTestBtn.classList.remove('hidden');

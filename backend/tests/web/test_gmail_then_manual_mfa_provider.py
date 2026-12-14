@@ -31,6 +31,18 @@ def test_falls_back_to_manual_waiter_on_gmail_timeout(monkeypatch):
     assert {"type": "mfa_checking_gmail"} in events
 
 
+def test_falls_back_to_manual_waiter_on_any_gmail_error(monkeypatch):
+    """Not just TimeoutError — a revoked/expired Gmail connection raises
+    an OAuth error from the refresh call, and that must not crash the
+    whole login attempt when a human is right there to type the code."""
+    monkeypatch.setattr(runner, "GmailMfaCodeProvider", lambda emit, **k: (lambda: (_ for _ in ()).throw(RuntimeError("refresh failed"))))
+    manual = MfaWaiter(emit=lambda p: None)
+    manual.submit_code("999000")
+    provider = runner.GmailThenManualMfaProvider(emit=lambda p: None, manual_waiter=manual)
+
+    assert provider() == "999000"
+
+
 def test_returns_gmail_code_directly_when_it_succeeds(monkeypatch):
     monkeypatch.setattr(runner, "GmailMfaCodeProvider", lambda emit, **k: (lambda: "111222"))
     manual = MfaWaiter(emit=lambda p: None)

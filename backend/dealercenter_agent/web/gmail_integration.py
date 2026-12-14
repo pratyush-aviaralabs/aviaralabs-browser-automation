@@ -49,6 +49,8 @@ class GmailStatusResponse(BaseModel):
     connected: bool
     email: str | None
     connected_at: str | None
+    needs_reconnect: bool
+    token_expires_at: str | None
 
 
 class GmailTestMatch(BaseModel):
@@ -82,8 +84,14 @@ def gmail_status(actor: User = Depends(require_superadmin)):
     with _SESSION_FACTORY() as session:
         row = session.query(GmailMfaConnection).first()
         if row is None:
-            return GmailStatusResponse(connected=False, email=None, connected_at=None)
-        return GmailStatusResponse(connected=True, email=row.connected_email, connected_at=row.connected_at.isoformat())
+            return GmailStatusResponse(
+                connected=False, email=None, connected_at=None,
+                needs_reconnect=False, token_expires_at=None,
+            )
+        return GmailStatusResponse(
+            connected=True, email=row.connected_email, connected_at=row.connected_at.isoformat(),
+            needs_reconnect=row.needs_reconnect, token_expires_at=row.token_expires_at.isoformat(),
+        )
 
 
 @router.get("/integrations/gmail/connect")

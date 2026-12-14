@@ -150,13 +150,27 @@ class GmailMfaCodeProvider:
         before_token = row.access_token
         cfg = AuthConfig()
         client = GoogleOAuth2(cfg.google_client_id, cfg.google_client_secret, scopes=GMAIL_SCOPES)
-        new_token = await_if_needed(client.refresh_token(row.refresh_token))
+        try:
+            new_token = await_if_needed(client.refresh_token(row.refresh_token))
+        except Exception:
+            # A revoked/expired refresh token means the connection is
+            # dead until an admin reconnects via the Integrations page —
+            # surface that on the row rather than looking like a
+            # transient Gmail hiccup, then let the caller's own
+            # fallback (GmailThenManualMfaProvider) take over.
+            with self._session_factory() as session:
+                current = session.query(GmailMfaConnection).first()
+                if current is not None:
+                    current.needs_reconnect = True
+                    session.commit()
+            raise
 
         with self._session_factory() as session:
             current = session.query(GmailMfaConnection).first()
             if current is not None and current.access_token == before_token:
                 current.access_token = new_token["access_token"]
                 current.token_expires_at = datetime.fromtimestamp(new_token["expires_at"], tz=timezone.utc).replace(tzinfo=None)
+                current.needs_reconnect = False
                 session.commit()
                 return current.access_token
             # Someone else already refreshed it — use whatever is there now.

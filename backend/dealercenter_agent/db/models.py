@@ -309,6 +309,10 @@ class GmailMfaConnection(Base):
     token_expires_at: Mapped[datetime] = mapped_column(DateTime)
     connected_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
     connected_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    # Set when a refresh_token call fails (Google revoked/expired it) —
+    # surfaced on the Integrations page so an admin knows to reconnect
+    # instead of silently losing Gmail MFA automation.
+    needs_reconnect: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class DealerCenterCredentials(Base):

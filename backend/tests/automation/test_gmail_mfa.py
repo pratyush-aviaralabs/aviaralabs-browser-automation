@@ -5,6 +5,7 @@ from datetime import datetime
 import httpx
 import pytest
 from httpx_oauth.clients.google import GoogleOAuth2
+from httpx_oauth.exceptions import HTTPXOAuthError
 from httpx_oauth.oauth2 import OAuth2Token
 
 from dealercenter_agent.automation.gmail_mfa import GMAIL_SENDER, GMAIL_SUBJECT, GmailMfaCodeProvider
@@ -170,6 +171,48 @@ def test_refresh_does_not_clobber_a_concurrently_refreshed_token(db_session_fact
     with db_session_factory() as session:
         row = session.query(GmailMfaConnection).first()
         assert row.access_token == "at-from-concurrent-writer"
+
+
+def test_marks_needs_reconnect_when_refresh_fails(db_session_factory, monkeypatch):
+    """A revoked/expired refresh token means the connection is dead
+    until an admin reconnects — surface that on the row instead of
+    letting the failure look like a transient Gmail hiccup."""
+    _seed_connection(db_session_factory, token_expires_at=datetime(2020, 1, 1))
+
+    async def fake_refresh(self, rt):
+        raise HTTPXOAuthError("invalid_grant")
+
+    monkeypatch.setattr(GoogleOAuth2, "refresh_token", fake_refresh)
+    provider = GmailMfaCodeProvider(emit=lambda p: None, session_factory=db_session_factory)
+    with pytest.raises(HTTPXOAuthError):
+        provider()
+
+    with db_session_factory() as session:
+        row = session.query(GmailMfaConnection).first()
+        assert row.needs_reconnect is True
+
+
+def test_clears_needs_reconnect_on_a_successful_refresh(db_session_factory, monkeypatch):
+    with db_session_factory() as session:
+        session.add(GmailMfaConnection(
+            connected_email="software@aviaralabs.com", access_token="at-1", refresh_token="rt-1",
+            token_expires_at=datetime(2020, 1, 1), needs_reconnect=True,
+        ))
+        session.commit()
+
+    async def fake_refresh(self, rt):
+        return _fake_oauth2_token()
+
+    monkeypatch.setattr(GoogleOAuth2, "refresh_token", fake_refresh)
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: _FakeResponse({"messages": []}))
+    provider = GmailMfaCodeProvider(emit=lambda p: None, session_factory=db_session_factory,
+                                     poll_timeout_seconds=0.1, poll_interval_seconds=0.05)
+    with pytest.raises(TimeoutError):
+        provider()
+
+    with db_session_factory() as session:
+        row = session.query(GmailMfaConnection).first()
+        assert row.needs_reconnect is False
 
 
 def test_tolerates_small_clock_skew_between_this_host_and_gmails_server(db_session_factory, monkeypatch):
