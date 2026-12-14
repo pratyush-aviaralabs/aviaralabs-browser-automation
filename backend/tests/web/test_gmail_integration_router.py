@@ -251,6 +251,26 @@ def test_callback_exchanges_code_and_stores_connection(client, db_session, super
     assert db_session.query(GmailMfaConnection).first().connected_email == "software@aviaralabs.com"
 
 
+def test_callback_works_against_the_real_async_google_client_methods(client, db_session, superadmin_token, monkeypatch):
+    """Confirmed live (2026-12-14): the test above mocks get_access_token
+    with a plain sync function, which never exercises the real async
+    GoogleOAuth2 methods — await_if_needed's asyncio.run() bridge
+    crashed with "asyncio.run() cannot be called from a running event
+    loop" the moment a genuinely-async callable reached it from inside
+    an async route. This test uses an `async def` mock, matching the
+    real method's shape, and must not hit that path at all — /callback
+    must stay a sync route precisely so asyncio.run() is legal here."""
+
+    async def real_shaped_get_access_token(self, code, redirect_uri):
+        return _fake_oauth2_token()
+
+    monkeypatch.setattr(GoogleOAuth2, "get_access_token", real_shaped_get_access_token)
+    monkeypatch.setattr(httpx, "get", lambda url, headers=None, **k: _FakeResponse({"emailAddress": "software@aviaralabs.com"}))
+    resp = client.get(f"/integrations/gmail/callback?code=abc&state={superadmin_token}", follow_redirects=False)
+    assert resp.status_code == 307
+    assert db_session.query(GmailMfaConnection).count() == 1
+
+
 def test_test_endpoint_reports_profile_and_latest_match(client, db_session, monkeypatch):
     db_session.add(GmailMfaConnection(connected_email="software@aviaralabs.com", access_token="a", refresh_token="r", token_expires_at=datetime(2030, 1, 1)))
     db_session.commit()

@@ -102,15 +102,22 @@ def gmail_connect(token: str, request: Request, actor: User = Depends(require_su
 
 
 @router.get("/integrations/gmail/callback")
-async def gmail_callback(
+def gmail_callback(
     code: str, state: str, request: Request, user_manager: UserManager = Depends(get_user_manager)
 ):
     # `state` is the same JWT /connect embedded above — Google's redirect
     # here carries no Authorization header, so this is the only way to
     # recover who initiated the connect (confirmed live 2026-12-14:
     # Depends(require_superadmin) 401'd here exactly as it did on
-    # /connect, for the same underlying reason).
-    actor = await require_superadmin_via_query_token(token=state, user_manager=user_manager)
+    # /connect, for the same underlying reason). Kept sync (not async
+    # def) like every other route here — FastAPI runs a sync route in
+    # a worker thread, off the main event loop, which is what makes
+    # await_if_needed's asyncio.run() legal; confirmed live
+    # (2026-12-14) that making this route `async def` while still
+    # bridging through asyncio.run() crashes with "asyncio.run()
+    # cannot be called from a running event loop" the moment the real
+    # (non-test-double) async Google client methods are hit.
+    actor = await_if_needed(require_superadmin_via_query_token(token=state, user_manager=user_manager))
     client = _build_oauth_client()
     token = await_if_needed(client.get_access_token(code, redirect_uri=_callback_redirect_uri(request)))
 
