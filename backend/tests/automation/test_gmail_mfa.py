@@ -5,8 +5,7 @@ from datetime import datetime
 import httpx
 import pytest
 from httpx_oauth.clients.google import GoogleOAuth2
-from httpx_oauth.exceptions import HTTPXOAuthError
-from httpx_oauth.oauth2 import OAuth2Token
+from httpx_oauth.oauth2 import OAuth2Token, RefreshTokenError
 
 from dealercenter_agent.automation.gmail_mfa import GMAIL_SENDER, GMAIL_SUBJECT, GmailMfaCodeProvider
 from dealercenter_agent.config import DBConfig
@@ -24,14 +23,14 @@ def db_session_factory():
     return SessionFactory
 
 
-def _seed_connection(session_factory, token_expires_at=None, access_token="at-1", refresh_token="rt-1"):
+def _seed_connection(session_factory, token_expires_at=None, access_token="at-1", refresh_token="rt-1", needs_reconnect=False):
     if token_expires_at is None:
         token_expires_at = datetime(2030, 1, 1)
     with session_factory() as session:
         session.add(GmailMfaConnection(
             connected_email="software@aviaralabs.com",
             access_token=access_token, refresh_token=refresh_token,
-            token_expires_at=token_expires_at,
+            token_expires_at=token_expires_at, needs_reconnect=needs_reconnect,
         ))
         session.commit()
 
@@ -173,23 +172,79 @@ def test_refresh_does_not_clobber_a_concurrently_refreshed_token(db_session_fact
         assert row.access_token == "at-from-concurrent-writer"
 
 
-def test_marks_needs_reconnect_when_refresh_fails(db_session_factory, monkeypatch):
-    """A revoked/expired refresh token means the connection is dead
-    until an admin reconnects — surface that on the row instead of
-    letting the failure look like a transient Gmail hiccup."""
+def test_marks_needs_reconnect_when_refresh_fails_with_a_permanent_error(db_session_factory, monkeypatch):
+    """A revoked/expired refresh token (Google's invalid_grant, a 400)
+    means the connection is dead until an admin reconnects — surface
+    that on the row instead of letting the failure look like a
+    transient Gmail hiccup. No point retrying this kind of failure."""
     _seed_connection(db_session_factory, token_expires_at=datetime(2020, 1, 1))
+    attempts = {"count": 0}
 
     async def fake_refresh(self, rt):
-        raise HTTPXOAuthError("invalid_grant")
+        attempts["count"] += 1
+        raise RefreshTokenError("invalid_grant", httpx.Response(400, request=httpx.Request("POST", "https://x")))
 
     monkeypatch.setattr(GoogleOAuth2, "refresh_token", fake_refresh)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
     provider = GmailMfaCodeProvider(emit=lambda p: None, session_factory=db_session_factory)
-    with pytest.raises(HTTPXOAuthError):
+    with pytest.raises(RefreshTokenError):
         provider()
 
+    assert attempts["count"] == 1  # permanent error — never retried
     with db_session_factory() as session:
         row = session.query(GmailMfaConnection).first()
         assert row.needs_reconnect is True
+
+
+def test_retries_and_recovers_from_a_transient_refresh_error(db_session_factory, monkeypatch):
+    """A connection blip or a Google-side 5xx is not the user's
+    connection being broken — retry it silently and never flag
+    needs_reconnect for something that fixes itself."""
+    _seed_connection(db_session_factory, token_expires_at=datetime(2020, 1, 1), needs_reconnect=False)
+    attempts = {"count": 0}
+
+    async def fake_refresh(self, rt):
+        attempts["count"] += 1
+        if attempts["count"] < 3:
+            raise RefreshTokenError("connection reset")  # no response — connection-level error
+        return _fake_oauth2_token()
+
+    monkeypatch.setattr(GoogleOAuth2, "refresh_token", fake_refresh)
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: _FakeResponse({"messages": []}))
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    provider = GmailMfaCodeProvider(emit=lambda p: None, session_factory=db_session_factory,
+                                     poll_timeout_seconds=0.1, poll_interval_seconds=0.05)
+    with pytest.raises(TimeoutError):
+        provider()
+
+    assert attempts["count"] == 3
+    with db_session_factory() as session:
+        row = session.query(GmailMfaConnection).first()
+        assert row.needs_reconnect is False
+        assert row.access_token == "at-2"
+
+
+def test_gives_up_after_exhausting_retries_on_persistent_transient_errors(db_session_factory, monkeypatch):
+    """Retries are bounded — a Gmail outage must not hang a login
+    attempt forever, and must not be mistaken for a dead connection
+    either, since it says nothing about the refresh token itself."""
+    _seed_connection(db_session_factory, token_expires_at=datetime(2020, 1, 1))
+    attempts = {"count": 0}
+
+    async def fake_refresh(self, rt):
+        attempts["count"] += 1
+        raise RefreshTokenError("still down")  # no response — always transient
+
+    monkeypatch.setattr(GoogleOAuth2, "refresh_token", fake_refresh)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    provider = GmailMfaCodeProvider(emit=lambda p: None, session_factory=db_session_factory)
+    with pytest.raises(RefreshTokenError):
+        provider()
+
+    assert attempts["count"] == 3  # exhausted all attempts
+    with db_session_factory() as session:
+        row = session.query(GmailMfaConnection).first()
+        assert row.needs_reconnect is False  # never flagged — this wasn't an auth failure
 
 
 def test_clears_needs_reconnect_on_a_successful_refresh(db_session_factory, monkeypatch):

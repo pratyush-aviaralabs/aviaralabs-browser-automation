@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 
 import httpx
 from httpx_oauth.clients.google import GoogleOAuth2
+from httpx_oauth.oauth2 import RefreshTokenError
 
 from ..config import AuthConfig, DBConfig
 from ..db.engine import get_session_factory
@@ -26,6 +27,8 @@ GMAIL_SENDER = "do-not-reply@dealercenter.net"
 GMAIL_SUBJECT = "Your authentication code"
 MFA_CODE_RE = re.compile(r"code is:\s*\n*\s*(\d{6})", re.IGNORECASE)
 GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
+REFRESH_MAX_ATTEMPTS = 3
+REFRESH_RETRY_BACKOFF_SECONDS = (1, 2)
 
 # Confirmed via code review (2026-12-14): internalDate is stamped by
 # Google's server, call_start_ms by this host's local clock — with no
@@ -143,6 +146,26 @@ class GmailMfaCodeProvider:
                 raise TimeoutError("no matching email found")
             time.sleep(self._poll_interval_seconds)
 
+    @staticmethod
+    def _is_transient_refresh_error(exc: Exception) -> bool:
+        """RefreshTokenError.response is None for a connection-level
+        failure (no HTTP response at all), and a real httpx.Response
+        for an HTTP-level one. A 5xx is Google's side having issues;
+        a 4xx (e.g. invalid_grant) is Google rejecting this specific
+        refresh token — that one is permanent, not worth retrying."""
+        if not isinstance(exc, RefreshTokenError):
+            return False  # unexpected shape — treat conservatively as permanent
+        if exc.response is None:
+            return True
+        return exc.response.status_code >= 500
+
+    def _mark_needs_reconnect(self) -> None:
+        with self._session_factory() as session:
+            current = session.query(GmailMfaConnection).first()
+            if current is not None:
+                current.needs_reconnect = True
+                session.commit()
+
     def _ensure_fresh_token(self, row: GmailMfaConnection) -> str:
         if row.token_expires_at > datetime.now(timezone.utc).replace(tzinfo=None):
             return row.access_token
@@ -150,20 +173,29 @@ class GmailMfaCodeProvider:
         before_token = row.access_token
         cfg = AuthConfig()
         client = GoogleOAuth2(cfg.google_client_id, cfg.google_client_secret, scopes=GMAIL_SCOPES)
-        try:
-            new_token = await_if_needed(client.refresh_token(row.refresh_token))
-        except Exception:
-            # A revoked/expired refresh token means the connection is
-            # dead until an admin reconnects via the Integrations page —
-            # surface that on the row rather than looking like a
-            # transient Gmail hiccup, then let the caller's own
-            # fallback (GmailThenManualMfaProvider) take over.
-            with self._session_factory() as session:
-                current = session.query(GmailMfaConnection).first()
-                if current is not None:
-                    current.needs_reconnect = True
-                    session.commit()
-            raise
+
+        new_token = None
+        for attempt in range(REFRESH_MAX_ATTEMPTS):
+            try:
+                new_token = await_if_needed(client.refresh_token(row.refresh_token))
+                break
+            except Exception as exc:
+                if not self._is_transient_refresh_error(exc):
+                    # Google rejected the refresh token outright (e.g.
+                    # invalid_grant) — the connection is dead until an
+                    # admin reconnects via the Integrations page.
+                    # Retrying won't help, so flag it right away and
+                    # let the caller's fallback (GmailThenManualMfaProvider)
+                    # take over.
+                    self._mark_needs_reconnect()
+                    raise
+                if attempt == REFRESH_MAX_ATTEMPTS - 1:
+                    # Exhausted retries on a transient failure (network
+                    # blip, Google-side 5xx) — this says nothing about
+                    # the refresh token itself, so leave needs_reconnect
+                    # alone; it'll likely succeed next time.
+                    raise
+                time.sleep(REFRESH_RETRY_BACKOFF_SECONDS[attempt])
 
         with self._session_factory() as session:
             current = session.query(GmailMfaConnection).first()
