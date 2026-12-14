@@ -26,6 +26,13 @@ class BrowserConfig(BaseSettings):
     engine: Literal["playwright"] = "playwright"
     headless: bool = True
     auth_state_path: Path = Path("./.auth_state.json")
+    # Testing-only escape hatch: makes "Login / Refresh Session" ignore
+    # the real saved session (forcing a fresh DealerCenter login, and
+    # with it MFA, on every click) and never persist what it gets —
+    # the real .auth_state.json the headless queue depends on is left
+    # completely untouched while this is on. Scoped to
+    # run_login_refresh_session only; off by default.
+    force_fresh_login: bool = False
 
 
 class DBConfig(BaseSettings):

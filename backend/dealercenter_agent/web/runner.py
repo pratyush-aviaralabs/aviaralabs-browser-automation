@@ -25,6 +25,7 @@ from dotenv import load_dotenv
 from ..automation.gmail_mfa import GmailMfaCodeProvider
 from ..automation.playwright_driver import create_playwright_driver
 from ..automation.session_state import load_saved_state, save_state
+from ..config import BrowserConfig
 from ..db.dealer_credentials import get_dealercenter_credentials
 from ..queue.session_lock import release_session_lock, try_acquire_session_lock
 from ..tools.base import StepFailure, ToolStatus
@@ -173,7 +174,7 @@ def _run_step(emit: EventSink, tool_name: str, fn):
         return None
 
 
-def _login(driver, emit: EventSink, mfa_waiter: MfaWaiter) -> bool:
+def _login(driver, emit: EventSink, mfa_waiter: MfaWaiter, *, save_on_success: bool = True) -> bool:
     username, password = get_dealercenter_credentials()
     result = _run_step(
         emit,
@@ -187,7 +188,8 @@ def _login(driver, emit: EventSink, mfa_waiter: MfaWaiter) -> bool:
     )
     if result is None:
         return False
-    _save_state(driver.save_session())
+    if save_on_success:
+        _save_state(driver.save_session())
     return True
 
 
@@ -398,10 +400,12 @@ def run_login_refresh_session(emit: EventSink, mfa_waiter: MfaWaiter) -> None:
         emit({"type": "done"})
         return
 
+    force_fresh = BrowserConfig().force_fresh_login
     try:
-        with create_playwright_driver(headless=True, storage_state=_load_saved_state()) as driver:
+        storage_state = None if force_fresh else _load_saved_state()
+        with create_playwright_driver(headless=True, storage_state=storage_state) as driver:
             _start_screencast(driver.page, emit)  # so MFA entry is visible live
-            _login(driver, emit, mfa_waiter)
+            _login(driver, emit, mfa_waiter, save_on_success=not force_fresh)
             emit({"type": "done"})
     finally:
         release_session_lock(lock_token)
