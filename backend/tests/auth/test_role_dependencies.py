@@ -1,9 +1,15 @@
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
+from fastapi_users.jwt import generate_jwt
 from fastapi_users_db_sqlalchemy import SQLAlchemyUserDatabase
 
-from dealercenter_agent.auth.backend import require_admin_or_above, require_superadmin
+from dealercenter_agent.auth.backend import (
+    get_jwt_strategy,
+    require_admin_or_above,
+    require_superadmin,
+    require_superadmin_via_query_token,
+)
 from dealercenter_agent.auth.users import InvalidOAuthLoginError, UserManager
 from dealercenter_agent.config import DBConfig
 from dealercenter_agent.db.engine import get_async_engine, get_async_session_factory
@@ -57,6 +63,62 @@ def test_require_superadmin_rejects_admin():
 def test_require_superadmin_accepts_superadmin():
     user = _make_user(role=ROLE_SUPERADMIN)
     assert require_superadmin(user) is user
+
+
+def _token_for(user: User) -> str:
+    strategy = get_jwt_strategy()
+    return generate_jwt(
+        {"sub": str(user.id), "aud": strategy.token_audience},
+        strategy.encode_key,
+        strategy.lifetime_seconds,
+        algorithm=strategy.algorithm,
+    )
+
+
+@pytest.mark.asyncio
+async def test_require_superadmin_via_query_token_accepts_a_valid_superadmin_token(db_session):
+    user = User(
+        email="super@example.com", hashed_password="x", is_active=True,
+        is_superuser=False, is_verified=True, role=ROLE_SUPERADMIN, tenant_id=None,
+    )
+    db_session.add(user)
+    await db_session.flush()
+    user_id = user.id
+    await db_session.commit()
+
+    user_db = SQLAlchemyUserDatabase(db_session, User, oauth_account_table=OAuthAccount)
+    manager = UserManager(user_db)
+    resolved = await require_superadmin_via_query_token(_token_for(user), manager)
+    assert resolved.id == user_id
+
+
+@pytest.mark.asyncio
+async def test_require_superadmin_via_query_token_rejects_an_admin_token(db_session):
+    tenant = Tenant(name="Org")
+    db_session.add(tenant)
+    await db_session.flush()
+    user = User(
+        email="admin@example.com", hashed_password="x", is_active=True,
+        is_superuser=False, is_verified=True, role=ROLE_ADMIN, tenant_id=tenant.id,
+    )
+    db_session.add(user)
+    await db_session.flush()
+    await db_session.commit()
+
+    user_db = SQLAlchemyUserDatabase(db_session, User, oauth_account_table=OAuthAccount)
+    manager = UserManager(user_db)
+    with pytest.raises(HTTPException) as exc:
+        await require_superadmin_via_query_token(_token_for(user), manager)
+    assert exc.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_require_superadmin_via_query_token_rejects_garbage(db_session):
+    user_db = SQLAlchemyUserDatabase(db_session, User, oauth_account_table=OAuthAccount)
+    manager = UserManager(user_db)
+    with pytest.raises(HTTPException) as exc:
+        await require_superadmin_via_query_token("not-a-real-token", manager)
+    assert exc.value.status_code == 401
 
 
 @pytest.mark.asyncio

@@ -13,7 +13,8 @@ from fastapi.responses import RedirectResponse
 from httpx_oauth.clients.google import GoogleOAuth2
 from pydantic import BaseModel
 
-from ..auth.backend import require_superadmin
+from ..auth.backend import require_superadmin, require_superadmin_via_query_token
+from ..auth.users import UserManager, get_user_manager
 from ..automation.gmail_mfa import (
     GMAIL_SCOPES,
     GmailMfaCodeProvider,
@@ -86,17 +87,30 @@ def gmail_status(actor: User = Depends(require_superadmin)):
 
 
 @router.get("/integrations/gmail/connect")
-def gmail_connect(request: Request, actor: User = Depends(require_superadmin)):
+def gmail_connect(token: str, request: Request, actor: User = Depends(require_superadmin_via_query_token)):
+    # Google echoes `state` back verbatim on /callback, below — carrying
+    # this same JWT through it is what lets /callback identify the
+    # superadmin who started this, since Google's own redirect can't
+    # carry an Authorization header either.
     client = _build_oauth_client()
     url = await_if_needed(client.get_authorization_url(
         redirect_uri=_callback_redirect_uri(request),
+        state=token,
         extras_params={"access_type": "offline", "prompt": "consent"},
     ))
     return RedirectResponse(url, status_code=307)
 
 
 @router.get("/integrations/gmail/callback")
-def gmail_callback(code: str, request: Request, actor: User = Depends(require_superadmin)):
+async def gmail_callback(
+    code: str, state: str, request: Request, user_manager: UserManager = Depends(get_user_manager)
+):
+    # `state` is the same JWT /connect embedded above — Google's redirect
+    # here carries no Authorization header, so this is the only way to
+    # recover who initiated the connect (confirmed live 2026-12-14:
+    # Depends(require_superadmin) 401'd here exactly as it did on
+    # /connect, for the same underlying reason).
+    actor = await require_superadmin_via_query_token(token=state, user_manager=user_manager)
     client = _build_oauth_client()
     token = await_if_needed(client.get_access_token(code, redirect_uri=_callback_redirect_uri(request)))
 

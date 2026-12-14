@@ -90,7 +90,12 @@
     }
 
     gmailConnectBtn.addEventListener('click', () => {
-      window.location.href = '/integrations/gmail/connect';
+      // A plain navigation can't carry a custom Authorization header —
+      // confirmed live (2026-12-14): without this, the backend 401'd
+      // before ever reaching Google. The JWT travels as a query param
+      // instead, same reasoning as the Live Run page's WebSocket.
+      const token = localStorage.getItem('auth_token');
+      window.location.href = `/integrations/gmail/connect?token=${encodeURIComponent(token)}`;
     });
 
     gmailDisconnectBtn.addEventListener('click', async () => {
