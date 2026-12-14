@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <title>Tailgate Browser Automation — Integrations</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/theme.css">
+  <script src="/auth.js"></script>
+  <script>requireAuth();</script>
+  <script src="/loading.js"></script>
+</head>
+<body class="h-full">
+  <div class="sc-shell h-full">
+    <aside class="sc-sidebar">
+      <div class="sc-sidebar-brand">Tailgate Browser Automation</div>
+      <a href="/app-relay" class="sc-sidebar-link"><span class="num">1</span> Live Run</a>
+      <a href="/app-relay/invoices.html" class="sc-sidebar-link"><span class="num">2</span> Invoices</a>
+      <a href="/app-relay/workflow-runs.html" class="sc-sidebar-link"><span class="num">3</span> Workflow Runs</a>
+      <a href="/app-relay/schedulers.html" class="sc-sidebar-link"><span class="num">4</span> Schedulers</a>
+      <a href="/app-relay/integrations.html" class="sc-sidebar-link active"><span class="num">5</span> Integrations</a>
+      <a href="#" onclick="logout(); return false;" class="sc-sidebar-link" style="margin-top:auto;">Log out</a>
+    </aside>
+
+    <main id="main-content" class="sc-main flex flex-col gap-5 h-full">
+      <div>
+        <div class="sc-page-title">Integrations</div>
+        <div class="sc-page-subtitle">Connect the Gmail inbox that receives DealerCenter's MFA codes, and set DealerCenter's own login credentials.</div>
+      </div>
+
+      <div class="sc-card p-4">
+        <div class="sc-label mb-3">Gmail connection</div>
+        <div id="gmail-status" class="text-sm mb-3"></div>
+        <div class="flex items-center gap-2">
+          <button id="gmail-connect" class="sc-btn sc-btn-primary sc-btn-sm">Connect</button>
+          <button id="gmail-disconnect" class="sc-btn sc-btn-outline sc-btn-sm hidden">Disconnect</button>
+          <button id="gmail-test" class="sc-btn sc-btn-secondary sc-btn-sm hidden">Test Connection</button>
+        </div>
+        <div id="gmail-test-result" class="hidden text-xs mt-3 p-2 rounded" style="background: hsl(var(--secondary)/60%); border: 1px solid hsl(var(--border));"></div>
+      </div>
+
+      <div class="sc-card p-4">
+        <div class="sc-label mb-3">DealerCenter credentials</div>
+        <div id="dc-creds-status" class="text-sm mb-3"></div>
+        <form id="dc-creds-form" class="flex items-end gap-3">
+          <div>
+            <label class="sc-label">Username</label>
+            <input name="username" type="text" required class="sc-input">
+          </div>
+          <div>
+            <label class="sc-label">Password</label>
+            <input name="password" type="password" required class="sc-input">
+          </div>
+          <button type="submit" class="sc-btn sc-btn-primary sc-btn-sm">Save</button>
+        </form>
+        <div id="dc-creds-saved" class="hidden text-xs mt-2" style="color: hsl(var(--success));">Saved.</div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const gmailStatusEl = document.getElementById('gmail-status');
+    const gmailConnectBtn = document.getElementById('gmail-connect');
+    const gmailDisconnectBtn = document.getElementById('gmail-disconnect');
+    const gmailTestBtn = document.getElementById('gmail-test');
+    const gmailTestResultEl = document.getElementById('gmail-test-result');
+    const dcCredsStatusEl = document.getElementById('dc-creds-status');
+    const dcCredsForm = document.getElementById('dc-creds-form');
+    const dcCredsSavedEl = document.getElementById('dc-creds-saved');
+
+    async function loadGmailStatus() {
+      const resp = await authFetch('/integrations/gmail/status');
+      if (resp.status === 403) return showForbidden();
+      const data = await resp.json();
+      if (data.connected) {
+        gmailStatusEl.textContent = `Connected as ${data.email} since ${new Date(data.connected_at).toLocaleString()}`;
+        gmailConnectBtn.textContent = 'Reconnect';
+        gmailDisconnectBtn.classList.remove('hidden');
+        gmailTestBtn.classList.remove('hidden');
+      } else {
+        gmailStatusEl.textContent = 'Not connected';
+        gmailConnectBtn.textContent = 'Connect';
+        gmailDisconnectBtn.classList.add('hidden');
+        gmailTestBtn.classList.add('hidden');
+      }
+    }
+
+    function showForbidden() {
+      document.getElementById('main-content').innerHTML =
+        '<div class="sc-card p-4">Superadmin access required.</div>';
+    }
+
+    gmailConnectBtn.addEventListener('click', () => {
+      window.location.href = '/integrations/gmail/connect';
+    });
+
+    gmailDisconnectBtn.addEventListener('click', async () => {
+      gmailDisconnectBtn.disabled = true;
+      await authFetch('/integrations/gmail/disconnect', { method: 'POST' });
+      gmailDisconnectBtn.disabled = false;
+      gmailTestResultEl.classList.add('hidden');
+      await loadGmailStatus();
+    });
+
+    gmailTestBtn.addEventListener('click', async () => {
+      gmailTestBtn.disabled = true;
+      gmailTestBtn.textContent = 'Testing…';
+      const resp = await authFetch('/integrations/gmail/test', { method: 'POST' });
+      const data = await resp.json().catch(() => ({}));
+      gmailTestResultEl.classList.remove('hidden');
+      if (resp.ok) {
+        gmailTestResultEl.textContent = data.latest_match
+          ? `Profile: ${data.profile_email} — latest code ${data.latest_match.code} received ${new Date(data.latest_match.received_at).toLocaleString()}`
+          : `Profile: ${data.profile_email} — no matching email found`;
+      } else {
+        gmailTestResultEl.textContent = `Test failed: ${data.detail || resp.status}`;
+      }
+      gmailTestBtn.disabled = false;
+      gmailTestBtn.textContent = 'Test Connection';
+    });
+
+    async function loadDcCredsStatus() {
+      const resp = await authFetch('/integrations/dealercenter-credentials/status');
+      if (resp.status === 403) return showForbidden();
+      const data = await resp.json();
+      dcCredsStatusEl.textContent = data.configured
+        ? `Current username: ${data.username} (updated ${new Date(data.updated_at).toLocaleString()})`
+        : 'Using .env fallback — nothing saved here yet';
+    }
+
+    dcCredsForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const formData = new FormData(dcCredsForm);
+      const resp = await authFetch('/integrations/dealercenter-credentials', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: formData.get('username'), password: formData.get('password') }),
+      });
+      if (resp.ok) {
+        dcCredsForm.reset();
+        dcCredsSavedEl.classList.remove('hidden');
+        setTimeout(() => dcCredsSavedEl.classList.add('hidden'), 2500);
+        await loadDcCredsStatus();
+      }
+    });
+
+    loadGmailStatus();
+    loadDcCredsStatus();
+  </script>
+</body>
+</html>

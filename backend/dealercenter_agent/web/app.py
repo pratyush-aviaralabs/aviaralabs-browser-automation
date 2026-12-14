@@ -386,6 +386,11 @@ async def schedulers_page():
     return _no_cache_file(STATIC_DIR / "schedulers.html", "text/html")
 
 
+@app.get("/app-relay/integrations.html")
+async def integrations_page():
+    return _no_cache_file(STATIC_DIR / "integrations.html", "text/html")
+
+
 # Same allow-list reasoning as _INVOICE_SORT_COLUMNS.
 _WORKFLOW_RUN_SORT_COLUMNS = {
     "started_at": WorkflowRun.started_at,

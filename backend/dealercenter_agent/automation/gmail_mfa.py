@@ -30,7 +30,7 @@ GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 _MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
 
 
-def _await_if_needed(value):
+def await_if_needed(value):
     """httpx-oauth's OAuth methods are coroutines; tests replace them
     with plain sync functions for easy monkeypatching. Bridges both —
     a real call returns an awaitable, a test double returns the value
@@ -140,7 +140,7 @@ class GmailMfaCodeProvider:
         before_token = row.access_token
         cfg = AuthConfig()
         client = GoogleOAuth2(cfg.google_client_id, cfg.google_client_secret, scopes=GMAIL_SCOPES)
-        new_token = _await_if_needed(client.refresh_token(row.refresh_token))
+        new_token = await_if_needed(client.refresh_token(row.refresh_token))
 
         with self._session_factory() as session:
             current = session.query(GmailMfaConnection).first()

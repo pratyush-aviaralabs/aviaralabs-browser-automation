@@ -3,7 +3,7 @@
 
 <head>
   <meta charset="utf-8">
-  <title>Browser Automation Agent — Live Run</title>
+  <title> Relay — Live Run</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="/theme.css">
   <script src="/auth.js"></script>
@@ -13,11 +13,12 @@
 <body class="h-full">
   <div class="sc-shell h-full">
     <aside class="sc-sidebar">
-      <div class="sc-sidebar-brand">Browser Automation Agent</div>
+      <div class="sc-sidebar-brand">Tailgate Browser Automation</div>
       <a href="/app-relay" class="sc-sidebar-link active"><span class="num">1</span> Live Run</a>
       <a href="/app-relay/invoices.html" class="sc-sidebar-link"><span class="num">2</span> Invoices</a>
       <a href="/app-relay/workflow-runs.html" class="sc-sidebar-link"><span class="num">3</span> Workflow Runs</a>
       <a href="/app-relay/schedulers.html" class="sc-sidebar-link"><span class="num">4</span> Schedulers</a>
+      <a href="/app-relay/integrations.html" class="sc-sidebar-link"><span class="num">5</span> Integrations</a>
       <a href="#" onclick="logout(); return false;" class="sc-sidebar-link" style="margin-top:auto;">Log out</a>
     </aside>
 
@@ -94,9 +95,10 @@
 
       <div id="mfa-box" class="hidden sc-card p-4 flex items-center gap-3"
         style="background: hsl(var(--warning)/8%); border-color: hsl(var(--warning)/30%);">
-        <span class="text-sm font-medium" style="color: hsl(var(--warning));">MFA code required:</span>
-        <input id="mfa-input" type="text" maxlength="6" class="sc-input w-28" placeholder="6-digit code">
-        <button id="mfa-submit" class="sc-btn sc-btn-primary sc-btn-sm">Submit</button>
+        <span id="mfa-checking-label" class="hidden text-sm font-medium" style="color: hsl(var(--warning));">Checking Gmail for your code…</span>
+        <span id="mfa-required-label" class="hidden text-sm font-medium" style="color: hsl(var(--warning));">MFA code required:</span>
+        <input id="mfa-input" type="text" maxlength="6" class="hidden sc-input w-28" placeholder="6-digit code">
+        <button id="mfa-submit" class="hidden sc-btn sc-btn-primary sc-btn-sm">Submit</button>
       </div>
 
       <div class="grid grid-cols-2 gap-5 flex-1 min-h-0">
@@ -269,6 +271,8 @@
     const browserEmpty = document.getElementById('browser-empty');
     const LOG_EMPTY_HTML = document.getElementById('log-empty').outerHTML;
     const mfaBox = document.getElementById('mfa-box');
+    const mfaCheckingLabel = document.getElementById('mfa-checking-label');
+    const mfaRequiredLabel = document.getElementById('mfa-required-label');
     const mfaInput = document.getElementById('mfa-input');
     const mfaSubmit = document.getElementById('mfa-submit');
     const loginRefreshBtn = document.getElementById('login-refresh');
@@ -345,8 +349,18 @@
           screencast.src = `data:image/jpeg;base64,${msg.data}`;
           screencast.classList.remove('hidden');
           browserEmpty.classList.add('hidden');
+        } else if (msg.type === 'mfa_checking_gmail') {
+          mfaBox.classList.remove('hidden');
+          mfaCheckingLabel.classList.remove('hidden');
+          mfaRequiredLabel.classList.add('hidden');
+          mfaInput.classList.add('hidden');
+          mfaSubmit.classList.add('hidden');
         } else if (msg.type === 'mfa_required') {
           mfaBox.classList.remove('hidden');
+          mfaCheckingLabel.classList.add('hidden');
+          mfaRequiredLabel.classList.remove('hidden');
+          mfaInput.classList.remove('hidden');
+          mfaSubmit.classList.remove('hidden');
           mfaInput.focus();
         } else if (msg.type === 'done') {
           mfaBox.classList.add('hidden');

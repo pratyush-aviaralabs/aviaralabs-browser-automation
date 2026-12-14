@@ -17,6 +17,7 @@ from ..auth.backend import require_superadmin
 from ..automation.gmail_mfa import (
     GMAIL_SCOPES,
     GmailMfaCodeProvider,
+    await_if_needed,
     extract_code,
     fetch_message_body_and_date,
     fetch_message_headers,
@@ -87,17 +88,17 @@ def gmail_status(actor: User = Depends(require_superadmin)):
 @router.get("/integrations/gmail/connect")
 def gmail_connect(request: Request, actor: User = Depends(require_superadmin)):
     client = _build_oauth_client()
-    url = client.get_authorization_url(
+    url = await_if_needed(client.get_authorization_url(
         redirect_uri=_callback_redirect_uri(request),
         extras_params={"access_type": "offline", "prompt": "consent"},
-    )
+    ))
     return RedirectResponse(url, status_code=307)
 
 
 @router.get("/integrations/gmail/callback")
 def gmail_callback(code: str, request: Request, actor: User = Depends(require_superadmin)):
     client = _build_oauth_client()
-    token = client.get_access_token(code, redirect_uri=_callback_redirect_uri(request))
+    token = await_if_needed(client.get_access_token(code, redirect_uri=_callback_redirect_uri(request)))
 
     profile = httpx.get(_GMAIL_PROFILE_URL, headers={"Authorization": f"Bearer {token['access_token']}"})
     connected_email = profile.json()["emailAddress"]
@@ -122,7 +123,7 @@ def gmail_disconnect(actor: User = Depends(require_superadmin)):
         row = session.query(GmailMfaConnection).first()
         if row is not None:
             try:
-                _build_oauth_client().revoke_token(row.access_token)
+                await_if_needed(_build_oauth_client().revoke_token(row.access_token))
             except Exception:
                 pass  # goal is "stop using this," not "guarantee Google's side is clean"
             session.delete(row)
