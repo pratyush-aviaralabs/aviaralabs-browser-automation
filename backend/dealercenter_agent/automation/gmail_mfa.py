@@ -1,0 +1,153 @@
+"""Polls the connected Gmail inbox for DealerCenter's MFA email and
+extracts the 6-digit code — a Callable[[], str], the same interface
+LoginTool's mfa_code_provider already expects (see web/runner.py's
+MfaWaiter), so this slots in as a second implementation of it rather
+than a new abstraction.
+
+Lists RECENT messages (no q= search) — Gmail's search index has its
+own propagation lag on top of poll-interval tuning, which competes
+with the 5-minute code expiry; listing avoids that lag entirely."""
+
+import asyncio
+import base64
+import inspect
+import re
+import time
+from datetime import datetime, timezone
+
+import httpx
+from httpx_oauth.clients.google import GoogleOAuth2
+
+from ..config import AuthConfig, DBConfig
+from ..db.engine import get_session_factory
+from ..db.models import GmailMfaConnection
+
+GMAIL_SENDER = "do-not-reply@dealercenter.net"
+GMAIL_SUBJECT = "Your authentication code"
+MFA_CODE_RE = re.compile(r"code is:\s*\n*\s*(\d{6})", re.IGNORECASE)
+GMAIL_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
+
+_MESSAGES_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+
+
+def _await_if_needed(value):
+    """httpx-oauth's OAuth methods are coroutines; tests replace them
+    with plain sync functions for easy monkeypatching. Bridges both —
+    a real call returns an awaitable, a test double returns the value
+    directly."""
+    if inspect.isawaitable(value):
+        return asyncio.run(value)
+    return value
+
+
+def list_recent_message_ids(access_token: str) -> list[str]:
+    resp = httpx.get(_MESSAGES_URL, params={"maxResults": 10}, headers={"Authorization": f"Bearer {access_token}"})
+    return [m["id"] for m in resp.json().get("messages") or []]
+
+
+def fetch_message_headers(access_token: str, message_id: str) -> tuple[str, str]:
+    """Returns (from, subject) — cheap, no body download."""
+    resp = httpx.get(
+        f"{_MESSAGES_URL}/{message_id}",
+        params={"format": "metadata", "metadataHeaders": ["From", "Subject"]},
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+    headers = resp.json().get("payload", {}).get("headers", [])
+    by_name = {h["name"]: h["value"] for h in headers}
+    return by_name.get("From", ""), by_name.get("Subject", "")
+
+
+def is_dealercenter_mfa_email(sender: str, subject: str) -> bool:
+    return GMAIL_SENDER in sender and subject.strip() == GMAIL_SUBJECT
+
+
+def fetch_message_body_and_date(access_token: str, message_id: str) -> tuple[str, int]:
+    """Returns (plain-text body, internalDate in epoch ms). DealerCenter's
+    email is a flat, non-multipart text/plain message — no MIME-part
+    recursion needed."""
+    resp = httpx.get(
+        f"{_MESSAGES_URL}/{message_id}",
+        params={"format": "full"},
+        headers={"Authorization": f"Bearer {access_token}"},
+    )
+    data = resp.json()
+    internal_date_ms = int(data.get("internalDate", "0"))
+    payload = data.get("payload", {})
+    body_data = payload.get("body", {}).get("data", "")
+    if not body_data:
+        for part in payload.get("parts", []):
+            if part.get("mimeType") == "text/plain":
+                body_data = part.get("body", {}).get("data", "")
+                break
+    if not body_data:
+        return "", internal_date_ms
+    padded = body_data + "=" * (-len(body_data) % 4)
+    return base64.urlsafe_b64decode(padded).decode("utf-8", errors="replace"), internal_date_ms
+
+
+def extract_code(body_text: str) -> str | None:
+    match = MFA_CODE_RE.search(body_text)
+    return match.group(1) if match else None
+
+
+class GmailMfaCodeProvider:
+    """Callable[[], str] — same interface MfaWaiter implements. Raises
+    TimeoutError if nothing matching shows up within the poll window —
+    same shape as MfaWaiter's own timeout, so callers compose them
+    identically."""
+
+    def __init__(self, emit, session_factory=None, poll_timeout_seconds: int = 60, poll_interval_seconds: float = 3.0):
+        self._emit = emit
+        self._session_factory = session_factory or get_session_factory(DBConfig())
+        self._poll_timeout_seconds = poll_timeout_seconds
+        self._poll_interval_seconds = poll_interval_seconds
+        self._consumed_ids: set[str] = set()
+
+    def __call__(self) -> str:
+        call_start_ms = int(time.time() * 1000)
+
+        with self._session_factory() as session:
+            row = session.query(GmailMfaConnection).first()
+        if row is None:
+            raise TimeoutError("Gmail not connected")
+
+        access_token = self._ensure_fresh_token(row)
+
+        deadline = time.monotonic() + self._poll_timeout_seconds
+        while True:
+            for message_id in list_recent_message_ids(access_token):
+                if message_id in self._consumed_ids:
+                    continue
+                sender, subject = fetch_message_headers(access_token, message_id)
+                if not is_dealercenter_mfa_email(sender, subject):
+                    continue
+                body, internal_date_ms = fetch_message_body_and_date(access_token, message_id)
+                if internal_date_ms <= call_start_ms:
+                    continue
+                code = extract_code(body)
+                if code is None:
+                    continue
+                self._consumed_ids.add(message_id)
+                return code
+            if time.monotonic() >= deadline:
+                raise TimeoutError("no matching email found")
+            time.sleep(self._poll_interval_seconds)
+
+    def _ensure_fresh_token(self, row: GmailMfaConnection) -> str:
+        if row.token_expires_at > datetime.now(timezone.utc).replace(tzinfo=None):
+            return row.access_token
+
+        before_token = row.access_token
+        cfg = AuthConfig()
+        client = GoogleOAuth2(cfg.google_client_id, cfg.google_client_secret, scopes=GMAIL_SCOPES)
+        new_token = _await_if_needed(client.refresh_token(row.refresh_token))
+
+        with self._session_factory() as session:
+            current = session.query(GmailMfaConnection).first()
+            if current is not None and current.access_token == before_token:
+                current.access_token = new_token["access_token"]
+                current.token_expires_at = datetime.fromtimestamp(new_token["expires_at"], tz=timezone.utc).replace(tzinfo=None)
+                session.commit()
+                return current.access_token
+            # Someone else already refreshed it — use whatever is there now.
+            return current.access_token if current is not None else new_token["access_token"]

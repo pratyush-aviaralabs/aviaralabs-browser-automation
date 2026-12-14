@@ -1,0 +1,172 @@
+import base64
+import time
+from datetime import datetime
+
+import httpx
+import pytest
+from httpx_oauth.clients.google import GoogleOAuth2
+from httpx_oauth.oauth2 import OAuth2Token
+
+from dealercenter_agent.automation.gmail_mfa import GMAIL_SENDER, GMAIL_SUBJECT, GmailMfaCodeProvider
+from dealercenter_agent.config import DBConfig
+from dealercenter_agent.db.engine import get_engine, get_session_factory
+from dealercenter_agent.db.models import Base, GmailMfaConnection
+
+
+@pytest.fixture
+def db_session_factory():
+    cfg = DBConfig(_env_file=None, database_url="sqlite:///:memory:")
+    engine = get_engine(cfg)
+    Base.metadata.create_all(engine)
+    SessionFactory = get_session_factory(cfg)
+    SessionFactory.configure(bind=engine)
+    return SessionFactory
+
+
+def _seed_connection(session_factory, token_expires_at=None, access_token="at-1", refresh_token="rt-1"):
+    if token_expires_at is None:
+        token_expires_at = datetime(2030, 1, 1)
+    with session_factory() as session:
+        session.add(GmailMfaConnection(
+            connected_email="software@aviaralabs.com",
+            access_token=access_token, refresh_token=refresh_token,
+            token_expires_at=token_expires_at,
+        ))
+        session.commit()
+
+
+class _FakeResponse:
+    def __init__(self, json_data):
+        self._json = json_data
+        self.status_code = 200
+
+    def json(self):
+        return self._json
+
+    def raise_for_status(self):
+        pass
+
+
+def _fake_oauth2_token():
+    # Real GoogleOAuth2.refresh_token() returns an OAuth2Token, whose own
+    # __init__ computes expires_at from expires_in — match that exactly
+    # rather than hand-rolling expires_at here.
+    return OAuth2Token({"access_token": "at-2", "refresh_token": "rt-1", "expires_in": 3600})
+
+
+def _b64(text: str) -> str:
+    return base64.urlsafe_b64encode(text.encode()).decode()
+
+
+def test_raises_immediately_when_not_connected(db_session_factory):
+    provider = GmailMfaCodeProvider(emit=lambda p: None, session_factory=db_session_factory,
+                                     poll_timeout_seconds=60)
+    t0 = time.monotonic()
+    with pytest.raises(TimeoutError, match="not connected"):
+        provider()
+    assert time.monotonic() - t0 < 1  # must not have actually waited out the 60s timeout
+
+
+def test_raises_timeout_error_when_nothing_matches(db_session_factory, monkeypatch):
+    _seed_connection(db_session_factory)
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: _FakeResponse({"messages": []}))
+    provider = GmailMfaCodeProvider(emit=lambda p: None, session_factory=db_session_factory,
+                                     poll_timeout_seconds=0.2, poll_interval_seconds=0.05)
+    with pytest.raises(TimeoutError):
+        provider()
+
+
+def _message_fixture(url, headers_only, *, sender=GMAIL_SENDER, subject=GMAIL_SUBJECT,
+                      code="255576", internal_date_ms=None):
+    if internal_date_ms is None:
+        internal_date_ms = int(time.time() * 1000) + 3_600_000  # 1h in the future, safely "after start"
+    if headers_only:
+        return _FakeResponse({"payload": {"headers": [
+            {"name": "From", "value": sender},
+            {"name": "Subject", "value": subject},
+        ]}})
+    body_text = f"Your code is:\n\n{code}\nThis passcode will expire in 5 minutes."
+    return _FakeResponse({
+        "internalDate": str(internal_date_ms),
+        "payload": {"mimeType": "text/plain", "body": {"data": _b64(body_text)}},
+    })
+
+
+def test_extracts_code_from_matching_message_and_ignores_others(db_session_factory, monkeypatch):
+    _seed_connection(db_session_factory)
+
+    def fake_get(url, **k):
+        if url.endswith("/messages"):
+            return _FakeResponse({"messages": [{"id": "m1"}, {"id": "m2"}]})
+        headers_only = k.get("params", {}).get("format") == "metadata"
+        if url.endswith("/m1"):
+            return _message_fixture(url, headers_only, sender="someone-else@example.com", subject="Unrelated")
+        return _message_fixture(url, headers_only, code="255576")
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    provider = GmailMfaCodeProvider(emit=lambda p: None, session_factory=db_session_factory)
+    assert provider() == "255576"
+
+
+def test_does_not_return_the_same_message_twice_on_retry(db_session_factory, monkeypatch):
+    _seed_connection(db_session_factory)
+
+    def fake_get(url, **k):
+        if url.endswith("/messages"):
+            return _FakeResponse({"messages": [{"id": "m1"}]})
+        headers_only = k.get("params", {}).get("format") == "metadata"
+        return _message_fixture(url, headers_only, code="255576")
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    provider = GmailMfaCodeProvider(emit=lambda p: None, session_factory=db_session_factory,
+                                     poll_timeout_seconds=0.2, poll_interval_seconds=0.05)
+
+    assert provider() == "255576"
+    with pytest.raises(TimeoutError):
+        provider()  # same message, already consumed — must not be returned again
+
+
+def test_refreshes_expired_token_before_calling_gmail(db_session_factory, monkeypatch):
+    _seed_connection(db_session_factory, token_expires_at=datetime(2020, 1, 1))
+    refreshed = {}
+
+    async def fake_refresh(self, rt):
+        refreshed["called"] = rt
+        return _fake_oauth2_token()
+
+    monkeypatch.setattr(GoogleOAuth2, "refresh_token", fake_refresh)
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: _FakeResponse({"messages": []}))
+    provider = GmailMfaCodeProvider(emit=lambda p: None, session_factory=db_session_factory,
+                                     poll_timeout_seconds=0.1, poll_interval_seconds=0.05)
+    with pytest.raises(TimeoutError):
+        provider()
+    assert refreshed["called"] == "rt-1"
+
+    with db_session_factory() as session:
+        row = session.query(GmailMfaConnection).first()
+        assert row.access_token == "at-2"
+
+
+def test_refresh_does_not_clobber_a_concurrently_refreshed_token(db_session_factory, monkeypatch):
+    _seed_connection(db_session_factory, token_expires_at=datetime(2020, 1, 1))
+
+    async def fake_refresh(self, rt):
+        # Simulate a concurrent writer (e.g. a "Test Connection" click)
+        # refreshing and persisting a DIFFERENT token while this
+        # refresh is in flight, before this call's own write happens.
+        with db_session_factory() as session:
+            row = session.query(GmailMfaConnection).first()
+            row.access_token = "at-from-concurrent-writer"
+            session.commit()
+        return _fake_oauth2_token()  # would persist "at-2" if not CAS-guarded
+
+    monkeypatch.setattr(GoogleOAuth2, "refresh_token", fake_refresh)
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: _FakeResponse({"messages": []}))
+    provider = GmailMfaCodeProvider(emit=lambda p: None, session_factory=db_session_factory,
+                                     poll_timeout_seconds=0.1, poll_interval_seconds=0.05)
+    with pytest.raises(TimeoutError):
+        provider()
+
+    with db_session_factory() as session:
+        row = session.query(GmailMfaConnection).first()
+        assert row.access_token == "at-from-concurrent-writer"
