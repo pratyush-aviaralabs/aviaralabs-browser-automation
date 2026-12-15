@@ -1,7 +1,10 @@
-import concurrent.futures
+import os
+import signal
+import threading
 import time
 from contextlib import contextmanager
-from typing import Iterator
+from pathlib import Path
+from typing import Callable, Iterator
 
 from playwright.sync_api import Page, sync_playwright
 
@@ -231,23 +234,95 @@ class PlaywrightDriver(BrowserDriver):
         self.page.screenshot(path=path)
 
 
-def _close_with_timeout(browser, timeout_seconds: float) -> bool:
-    """Runs browser.close() in a background thread so a hang can't block
-    the calling thread past timeout_seconds — browser.close() itself has
-    no timeout parameter. Returns False (without raising) on timeout;
-    the thread is deliberately never waited on again, since waiting for
-    it would just reintroduce the exact hang this exists to avoid. The
-    worst case is one leaked, already-dead browser process — far better
-    than freezing every job behind this one forever."""
-    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-    future = executor.submit(browser.close)
+def _direct_children(pid: int) -> set[int]:
+    """Direct children of pid, read from /proc (Linux-only — matches
+    every environment this runs in, dev and production). Best-effort:
+    returns an empty set rather than raising if /proc is unavailable or
+    the process has already exited mid-read."""
+    children: set[int] = set()
     try:
-        future.result(timeout=timeout_seconds)
-        return True
-    except concurrent.futures.TimeoutError:
-        return False
+        for children_file in Path(f"/proc/{pid}/task").glob("*/children"):
+            children.update(int(p) for p in children_file.read_text().split())
+    except OSError:
+        pass
+    return children
+
+
+def _descendant_pids(root_pid: int) -> set[int]:
+    """Every PID transitively spawned under root_pid — Playwright's sync
+    API launches a Node driver process, which itself launches the
+    browser plus its own renderer/GPU/zygote children, none of which
+    are direct children of THIS process. Killing just the Node driver
+    can leave those orphaned; walking the whole tree is what lets
+    _kill_pids actually reclaim everything."""
+    descendants: set[int] = set()
+    frontier = [root_pid]
+    while frontier:
+        current = frontier.pop()
+        for child in _direct_children(current):
+            if child not in descendants:
+                descendants.add(child)
+                frontier.append(child)
+    return descendants
+
+
+def _kill_pids(pids: set[int]) -> None:
+    """SIGKILLs each pid directly — a pure OS-level operation, never a
+    Playwright API call, so it's always safe to run from a thread other
+    than the one that created the Playwright session (unlike
+    browser.close() itself; see _close_with_timeout)."""
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def _close_with_timeout(
+    browser, timeout_seconds: float, on_timeout: Callable[[], None] | None = None
+) -> bool:
+    """Calls browser.close() in the CALLER's own thread — required by
+    Playwright's sync API, which only permits closing a browser from
+    the thread that created its sync_playwright() context. A prior
+    version ran close() in a background thread via
+    concurrent.futures.ThreadPoolExecutor to bound it; that violated
+    this requirement and raised "greenlet.error: Cannot switch to a
+    different thread" on every single call, hung or not — confirmed in
+    production (2026-12-15), polluting every job's ToolRun history with
+    a spurious extra failure.
+
+    The timeout is instead enforced by a threading.Timer whose callback
+    (on_timeout) does only OS-level work (see _kill_pids) — never a
+    Playwright call — so it's safe to fire from the timer's own thread.
+    Killing the browser's underlying process is what actually unblocks
+    a hung close(): the confirmed production incident was a Node driver
+    process alive with no Chromium child left, Python blocked forever
+    on a dead IPC handshake with no timeout of its own — killing that
+    process breaks the pipe close() is blocked on, the same way a real
+    crash would.
+
+    Returns False (without raising) if the timer fired before close()
+    returned. If close() itself raises after the timer has fired, that
+    exception is swallowed — it's an expected side effect of the kill,
+    not a new failure. An exception raised before the timer fires is a
+    genuine close() error and propagates normally."""
+    timed_out = threading.Event()
+
+    def _fire_timeout():
+        timed_out.set()
+        if on_timeout is not None:
+            on_timeout()
+
+    timer = threading.Timer(timeout_seconds, _fire_timeout)
+    timer.start()
+    try:
+        browser.close()
+    except Exception:
+        if not timed_out.is_set():
+            raise
     finally:
-        executor.shutdown(wait=False)
+        timer.cancel()
+    return not timed_out.is_set()
 
 
 @contextmanager
@@ -266,6 +341,11 @@ def create_playwright_driver(
     # JPEG frame directly onto real page coordinates, which only lines up
     # if the frame size and the actual viewport size are the same.
     viewport = {"width": 1280, "height": 800}
+    own_pid = os.getpid()
+    # Captured before sync_playwright() starts anything — its Node
+    # driver process spawns on __enter__(), before chromium.launch() is
+    # even called.
+    pre_launch_pids = _descendant_pids(own_pid)
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=headless)
         context = (
@@ -277,9 +357,16 @@ def create_playwright_driver(
         try:
             yield PlaywrightDriver(page)
         finally:
-            if not _close_with_timeout(browser, timeout_seconds=BROWSER_CLOSE_TIMEOUT_SECONDS):
+            def _kill_this_sessions_processes():
+                _kill_pids(_descendant_pids(own_pid) - pre_launch_pids)
+
+            if not _close_with_timeout(
+                browser,
+                timeout_seconds=BROWSER_CLOSE_TIMEOUT_SECONDS,
+                on_timeout=_kill_this_sessions_processes,
+            ):
                 print(
                     f"[create_playwright_driver] WARNING: browser.close() did not return within "
-                    f"{BROWSER_CLOSE_TIMEOUT_SECONDS}s — abandoning it rather than blocking this "
-                    f"worker from picking up its next job"
+                    f"{BROWSER_CLOSE_TIMEOUT_SECONDS}s — killed its underlying OS processes rather "
+                    f"than blocking this worker from picking up its next job"
                 )
