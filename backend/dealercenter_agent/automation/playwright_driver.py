@@ -1,3 +1,4 @@
+import concurrent.futures
 import time
 from contextlib import contextmanager
 from typing import Iterator
@@ -5,6 +6,15 @@ from typing import Iterator
 from playwright.sync_api import Page, sync_playwright
 
 from .base import BrowserDriver
+
+# Confirmed required (2026-12-15): browser.close() has no built-in
+# timeout and can hang forever when the browser process has already
+# died/become unresponsive — a single stuck job blocked the entire
+# single-threaded workflow-run worker for 2+ hours after
+# FileUploadTool's own overlay-retry failure, because close() never
+# returned. 15s is generous for a real close, tiny next to a multi-hour
+# hang.
+BROWSER_CLOSE_TIMEOUT_SECONDS = 15.0
 
 MODAL_CLOSE_SELECTORS = (
     "[role='dialog'] button[aria-label='Close'], "
@@ -221,6 +231,25 @@ class PlaywrightDriver(BrowserDriver):
         self.page.screenshot(path=path)
 
 
+def _close_with_timeout(browser, timeout_seconds: float) -> bool:
+    """Runs browser.close() in a background thread so a hang can't block
+    the calling thread past timeout_seconds — browser.close() itself has
+    no timeout parameter. Returns False (without raising) on timeout;
+    the thread is deliberately never waited on again, since waiting for
+    it would just reintroduce the exact hang this exists to avoid. The
+    worst case is one leaked, already-dead browser process — far better
+    than freezing every job behind this one forever."""
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(browser.close)
+    try:
+        future.result(timeout=timeout_seconds)
+        return True
+    except concurrent.futures.TimeoutError:
+        return False
+    finally:
+        executor.shutdown(wait=False)
+
+
 @contextmanager
 def create_playwright_driver(
     headless: bool = True, storage_state: dict | None = None
@@ -248,4 +277,9 @@ def create_playwright_driver(
         try:
             yield PlaywrightDriver(page)
         finally:
-            browser.close()
+            if not _close_with_timeout(browser, timeout_seconds=BROWSER_CLOSE_TIMEOUT_SECONDS):
+                print(
+                    f"[create_playwright_driver] WARNING: browser.close() did not return within "
+                    f"{BROWSER_CLOSE_TIMEOUT_SECONDS}s — abandoning it rather than blocking this "
+                    f"worker from picking up its next job"
+                )
