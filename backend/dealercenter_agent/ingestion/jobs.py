@@ -14,6 +14,8 @@ Source priority, confirmed required (2026-11-18):
    whole ingestion if an attachment copy is still good."""
 
 import base64
+import ipaddress
+import socket
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlparse
 
@@ -24,6 +26,58 @@ from ..db.engine import get_session_factory
 from ..db.models import Invoice
 from . import status as s
 from .callback import notify_dealercenter_result
+
+
+class UnsafeDownloadUrlError(Exception):
+    """Raised when a URL fails SSRF validation: a disallowed scheme, or
+    one whose hostname resolves to a private/loopback/link-local/
+    reserved address — including the cloud instance metadata service
+    (169.254.169.254), the standard target for stealing a VM's
+    managed-identity credentials. Confirmed required (2026-12-15):
+    production logs showed direct probes at exactly that address plus
+    a battery of non-http schemes (gopher://, dict://, ftp://) against
+    file_url/attachment url, which come straight from an unauthenticated
+    public webhook payload and were being fetched with zero validation."""
+
+
+_ALLOWED_DOWNLOAD_SCHEMES = {"http", "https"}
+_MAX_DOWNLOAD_REDIRECTS = 5
+
+
+def _resolve_host_ips(hostname: str) -> list[str]:
+    """Isolated from _validate_download_url so tests can monkeypatch
+    DNS resolution without a real network call. A literal IP in the URL
+    (as several of the production probes used directly) resolves to
+    itself here — no actual lookup needed, same as the real socket call."""
+    return [info[4][0] for info in socket.getaddrinfo(hostname, None)]
+
+
+def _is_unsafe_ip(ip_str: str) -> bool:
+    ip = ipaddress.ip_address(ip_str)
+    return (
+        ip.is_private or ip.is_loopback or ip.is_link_local
+        or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+    )
+
+
+def _validate_download_url(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in _ALLOWED_DOWNLOAD_SCHEMES:
+        raise UnsafeDownloadUrlError(
+            f"disallowed URL scheme {parsed.scheme!r} — only http/https are fetched"
+        )
+    if not parsed.hostname:
+        raise UnsafeDownloadUrlError(f"no hostname in URL: {url!r}")
+    try:
+        ips = _resolve_host_ips(parsed.hostname)
+    except socket.gaierror as exc:
+        raise UnsafeDownloadUrlError(f"could not resolve hostname {parsed.hostname!r}: {exc}") from exc
+    for ip_str in ips:
+        if _is_unsafe_ip(ip_str):
+            raise UnsafeDownloadUrlError(
+                f"hostname {parsed.hostname!r} resolves to {ip_str}, a private/reserved address "
+                "(e.g. the cloud instance metadata service) — refusing to fetch"
+            )
 
 
 class SasTokenExpiredError(Exception):
@@ -76,12 +130,30 @@ _SESSION_FACTORY = get_session_factory(DBConfig())
 
 def _download(url: str, dest_path) -> None:
     _check_sas_not_expired(url)
+    current_url = url
     try:
-        with httpx.stream("GET", url, timeout=30.0, follow_redirects=True) as response:
-            response.raise_for_status()
-            with open(dest_path, "wb") as f:
-                for chunk in response.iter_bytes():
-                    f.write(chunk)
+        # Not follow_redirects=True — a URL whose own host is public can
+        # still redirect to an internal one (e.g. the cloud metadata
+        # service), so every hop is validated here before it's followed,
+        # not just the first URL.
+        for _ in range(_MAX_DOWNLOAD_REDIRECTS + 1):
+            _validate_download_url(current_url)
+            with httpx.stream("GET", current_url, timeout=30.0, follow_redirects=False) as response:
+                if 300 <= response.status_code < 400:
+                    location = response.headers.get("location")
+                    if not location:
+                        response.raise_for_status()
+                        return
+                    current_url = str(httpx.URL(current_url).join(location))
+                    continue
+                response.raise_for_status()
+                with open(dest_path, "wb") as f:
+                    for chunk in response.iter_bytes():
+                        f.write(chunk)
+                return
+        raise httpx.TooManyRedirects(
+            f"exceeded {_MAX_DOWNLOAD_REDIRECTS} redirects downloading {url}"
+        )
     except httpx.HTTPStatusError as exc:
         # The proactive check above catches the common case, but clock
         # skew or a token invalidated early means Azure can still
