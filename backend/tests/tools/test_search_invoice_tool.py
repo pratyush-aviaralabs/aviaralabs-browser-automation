@@ -127,6 +127,33 @@ def test_search_fails_distinctly_on_ambiguous_deal_match_when_no_inventory(
     assert "2 Deal" in exc.value.reason
 
 
+def test_search_resolves_multiple_deal_rows_for_the_same_vehicle_instead_of_failing(
+    fake_driver_zero_inventory_and_two_same_vehicle_deal_matches,
+):
+    """Confirmed required (2026-12-15): 2+ Deal rows sharing the same
+    VIN (e.g. a trade-in deal and a purchase deal on one car) isn't
+    real ambiguity — pick either rather than raising."""
+    driver = fake_driver_zero_inventory_and_two_same_vehicle_deal_matches
+    result = SearchInvoiceTool().run(driver, vin="KEF42116", stock_number=None)
+    assert result.status == ToolStatus.SUCCESS
+    assert result.data["match_type"] == "deal"
+    assert driver.click_nth_calls == [(SEARCH_RESULT_ROW_SELECTOR, 0)]
+
+
+def test_search_still_fails_ambiguous_when_deal_rows_are_different_vehicles(
+    fake_driver_zero_inventory_and_two_different_vehicle_deal_matches,
+):
+    """The same-VIN dedup above must not sweep up genuinely different
+    vehicles matched by a loose query (e.g. customer name)."""
+    with pytest.raises(StepFailure) as exc:
+        SearchInvoiceTool().run(
+            fake_driver_zero_inventory_and_two_different_vehicle_deal_matches,
+            vin="1FTFW1E81NFAG16336",
+            stock_number=None,
+        )
+    assert "2 Deal" in exc.value.reason
+
+
 def test_search_falls_back_to_stock_number_when_vin_tier_finds_nothing(
     fake_driver_falls_back_to_stock_number,
 ):

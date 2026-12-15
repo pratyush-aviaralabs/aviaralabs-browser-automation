@@ -1,3 +1,4 @@
+import re
 import time
 
 from ..automation.base import BrowserDriver
@@ -39,6 +40,13 @@ CUSTOMER_TEXT_MARKER = "Last 4 SSN:"
 # counted toward Inventory, Deal, or Customer, never raise ambiguity,
 # and are never clicked.
 PREQUAL_TEXT_MARKER = "PreQ #:"
+# Every Deal row reliably carries this — confirmed by every live Deal
+# row sample seen so far. Used to tell "multiple Deal records against
+# the SAME vehicle" (not real ambiguity — e.g. a trade-in deal and a
+# purchase deal on one car) apart from "Deal rows for genuinely
+# different vehicles" (a loose query, e.g. customer name, really did
+# match more than one car — still a real ambiguity).
+DEAL_VIN_RE = re.compile(r"Last 6 VIN:\s*(\S+)")
 # Confirms the click actually landed on the vehicle detail page (where
 # Cost Info / Cost Adds live) — confirmed live.
 VEHICLE_DETAIL_LOADED_SELECTOR = "text=/Cost Info/i"
@@ -116,6 +124,11 @@ def _is_customer_row(text: str) -> bool:
 
 def _is_prequal_row(text: str) -> bool:
     return PREQUAL_TEXT_MARKER in text
+
+
+def _deal_vin(text: str) -> str | None:
+    match = DEAL_VIN_RE.search(text)
+    return match.group(1) if match else None
 
 
 class SearchInvoiceTool(Tool):
@@ -271,10 +284,19 @@ class SearchInvoiceTool(Tool):
         # above), but it's the real, final answer once Inventory can't
         # offer one at all.
         if len(deal_rows) > 1:
-            raise StepFailure(
-                self.name,
-                f"ambiguous match: {len(deal_rows)} Deal rows for query {query!r}",
-            )
+            # Confirmed required (2026-12-15): multiple Deal rows for
+            # the SAME vehicle (same VIN) aren't a real ambiguity — just
+            # duplicate deal records (e.g. a trade-in deal and a
+            # purchase deal on one car). Collapse to the first one;
+            # only differing VINs are a genuine ambiguous match.
+            deal_vins = {_deal_vin(r) for r in deal_rows}
+            if len(deal_vins) == 1 and None not in deal_vins:
+                deal_rows = deal_rows[:1]
+            else:
+                raise StepFailure(
+                    self.name,
+                    f"ambiguous match: {len(deal_rows)} Deal rows for query {query!r}",
+                )
 
         if len(deal_rows) == 1:
             # click_nth, NOT click — same reasoning as the Inventory

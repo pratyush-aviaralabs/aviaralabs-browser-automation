@@ -388,6 +388,39 @@ def fake_driver_zero_inventory_and_two_deal_matches() -> FakeBrowserDriver:
 
 
 @pytest.fixture
+def fake_driver_zero_inventory_and_two_same_vehicle_deal_matches() -> FakeBrowserDriver:
+    """Confirmed required (2026-12-15): 2 Deal rows for the SAME
+    vehicle (e.g. a trade-in deal and a purchase deal on one car) isn't
+    real ambiguity — every Deal row reliably carries its own
+    "Last 6 VIN: ..." marker, so rows sharing one VIN resolve by
+    picking the first rather than failing."""
+    driver = FakeBrowserDriver()
+    driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
+        "Deal #: 16371\n2019 FORD F250 SUPER DU...\nLast 6 VIN: F42116\nREINALDO FLORES\n"
+        "104 STANFORD CIR\nStatus: Pending - Working Lead\nDeal Date: 12/3/2026",
+        "Deal #: 16370\n2019 FORD F250 SUPER DU...\nLast 6 VIN: F42116\nREINALDO FLORES\n"
+        "104 STANFORD CIR\nStatus: Pending - Working Lead\nDeal Date: 12/3/2026",
+    ]
+    driver.on_wait_visible = lambda sel, t: True
+    return driver
+
+
+@pytest.fixture
+def fake_driver_zero_inventory_and_two_different_vehicle_deal_matches() -> FakeBrowserDriver:
+    """Two Deal rows with DIFFERING VINs — genuinely different vehicles
+    matched by a loose query (e.g. customer name) — must still raise
+    ambiguous, not get swept up by the same-VIN dedup above."""
+    driver = FakeBrowserDriver()
+    driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
+        "Deal #: 16371\n2019 FORD F250 SUPER DU...\nLast 6 VIN: F42116\nREINALDO FLORES\n"
+        "104 STANFORD CIR\nStatus: Pending - Working Lead\nDeal Date: 12/3/2026",
+        "Deal #: 16228\n2022 FORD F150 LIGHTNING...\nLast 6 VIN: G16336\nGENE MATTEW PARKER\n"
+        "Status: Sold - Funded",
+    ]
+    return driver
+
+
+@pytest.fixture
 def fake_driver_one_inventory_match_and_two_ambiguous_deal_rows() -> FakeBrowserDriver:
     """Confirmed live (2026-12-09), reproduced for query "F42116"
     (invoice 241321): 1 clean Inventory row (Stock #: 22500, matching
