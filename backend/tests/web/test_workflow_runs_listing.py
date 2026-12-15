@@ -84,6 +84,18 @@ def test_list_workflow_runs_defaults_to_newest_first(client):
     assert numbers == ["INV-2002", "INV-2001"]
 
 
+def test_list_workflow_runs_includes_invoice_id_for_quick_jump_to_live_run(client):
+    # Confirmed required (2026-12-15): the Workflow Runs page links each
+    # row to Live Run (?invoice_id=...) for a one-click retry/view, same
+    # as Invoices already does — needs invoice_id in the response to
+    # build that link at all.
+    resp = client.get("/workflow-runs")
+    items = resp.json()["items"]
+    assert len(items) == 2
+    assert all("invoice_id" in item for item in items)
+    assert all(isinstance(item["invoice_id"], int) for item in items)
+
+
 def test_list_workflow_runs_search_matches_invoice_number(client):
     resp = client.get("/workflow-runs", params={"search": "2001"})
     numbers = [item["invoice_number"] for item in resp.json()["items"]]

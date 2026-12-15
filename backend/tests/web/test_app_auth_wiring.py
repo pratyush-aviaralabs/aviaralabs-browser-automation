@@ -55,9 +55,14 @@ def test_schedulers_requires_authentication(client):
     assert response.status_code == 401
 
 
-def test_webhooks_invoices_still_unauthenticated(client):
+def test_webhooks_invoices_now_requires_an_api_key(client):
+    # Confirmed required (2026-12-15): this was deliberately open until
+    # production logs showed it being probed for SSRF via file_url (see
+    # ingestion/jobs.py's UnsafeDownloadUrlError) — now gated by
+    # X-Webhook-Api-Key (see auth/webhook_keys.py), checked before the
+    # payload is even looked at.
     response = client.post("/webhooks/invoices", json={})
-    assert response.status_code != 401  # may still 422 on a bad payload, but never 401
+    assert response.status_code == 401
 
 
 def test_static_theme_css_still_unauthenticated(client):

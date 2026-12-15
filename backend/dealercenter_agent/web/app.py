@@ -90,6 +90,11 @@ async def auth_js():
     return _no_cache_file(STATIC_DIR / "auth.js", "application/javascript")
 
 
+@app.get("/theme.js")
+async def theme_js():
+    return _no_cache_file(STATIC_DIR / "theme.js", "application/javascript")
+
+
 @app.get("/login.html")
 async def login_page():
     return _no_cache_file(STATIC_DIR / "login.html", "text/html")
@@ -391,6 +396,11 @@ async def integrations_page():
     return _no_cache_file(STATIC_DIR / "integrations.html", "text/html")
 
 
+@app.get("/app-relay/organizations.html")
+async def organizations_page():
+    return _no_cache_file(STATIC_DIR / "organizations.html", "text/html")
+
+
 # Same allow-list reasoning as _INVOICE_SORT_COLUMNS.
 _WORKFLOW_RUN_SORT_COLUMNS = {
     "started_at": WorkflowRun.started_at,
@@ -438,6 +448,7 @@ async def list_workflow_runs(
             items.append(
                 {
                     "id": run.id,
+                    "invoice_id": run.invoice_id,
                     "invoice_number": invoice.invoice_number if invoice else None,
                     "workflow_name": workflow.name if workflow else None,
                     "status": run.status,

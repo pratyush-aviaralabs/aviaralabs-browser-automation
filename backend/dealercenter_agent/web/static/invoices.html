@@ -2,49 +2,47 @@
 <html lang="en" class="h-full">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title> Relay — Invoices</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="/theme.css">
+  <script src="/theme.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
   <script src="/auth.js"></script>
   <script>requireAuth();</script>
   <script src="/loading.js"></script>
 </head>
 <body class="h-full">
   <div class="sc-shell h-full">
-    <aside class="sc-sidebar">
-      <div class="sc-sidebar-brand">Tailgate Browser Automation</div>
-      <a href="/app-relay" class="sc-sidebar-link"><span class="num">1</span> Live Run</a>
-      <a href="/app-relay/invoices.html" class="sc-sidebar-link active"><span class="num">2</span> Invoices</a>
-      <a href="/app-relay/workflow-runs.html" class="sc-sidebar-link"><span class="num">3</span> Workflow Runs</a>
-      <a href="/app-relay/schedulers.html" class="sc-sidebar-link"><span class="num">4</span> Schedulers</a>
-      <a href="/app-relay/integrations.html" class="sc-sidebar-link"><span class="num">5</span> Integrations</a>
-      <a href="#" onclick="logout(); return false;" class="sc-sidebar-link" style="margin-top:auto;">Log out</a>
+    <div class="sc-mobile-topbar">
+      <button id="sidebar-toggle" class="sc-icon-btn" aria-label="Open menu"><i data-lucide="menu"></i></button>
+      <img class="sc-mobile-logo" data-relay-logo alt="Aviara Relay">
+    </div>
+    <div id="sidebar-backdrop" class="sc-sidebar-backdrop"></div>
+    <aside class="sc-sidebar" id="sidebar">
+      <div class="sc-sidebar-brand-row">
+        <img class="sc-sidebar-logo" data-relay-logo alt="Aviara Relay">
+        <div>
+          <span class="sc-sidebar-brand-text">Relay</span>
+          <div id="sidebar-org-name" class="sc-sidebar-org-name"></div>
+        </div>
+      </div>
+      <a href="/app-relay" class="sc-sidebar-link"><i data-lucide="play-circle"></i> Live Run</a>
+      <a href="/app-relay/invoices.html" class="sc-sidebar-link active"><i data-lucide="file-text"></i> Invoices</a>
+      <a href="/app-relay/workflow-runs.html" class="sc-sidebar-link"><i data-lucide="history"></i> Workflow Runs</a>
+      <a href="/app-relay/schedulers.html" class="sc-sidebar-link"><i data-lucide="calendar-clock"></i> Schedulers</a>
+      <a href="/app-relay/integrations.html" class="sc-sidebar-link"><i data-lucide="plug"></i> Integrations</a>
+      <a href="/app-relay/organizations.html" class="sc-sidebar-link"><i data-lucide="building-2"></i> Organizations</a>
+      <div class="sc-sidebar-footer">
+        <a href="#" onclick="logout(); return false;" class="sc-sidebar-link"><i data-lucide="log-out"></i> Log out</a>
+        <button id="theme-toggle" class="sc-icon-btn" aria-label="Toggle theme"><i id="theme-toggle-icon" data-lucide="moon"></i></button>
+      </div>
     </aside>
 
     <main class="sc-main flex flex-col gap-5 h-full">
       <div>
         <div class="sc-page-title">Invoices</div>
         <div class="sc-page-subtitle">Ingested invoices ready to run through the CostAdd pipeline.</div>
-      </div>
-
-      <div class="sc-card p-4">
-        <div class="sc-label mb-2">Ingestion webhook — share this URL with the sender; invoices POSTed here show up below</div>
-        <div class="flex items-center gap-2 mb-3">
-          <input id="webhook-url" readonly class="sc-input flex-1 font-mono text-xs">
-          <button id="copy-webhook-url" class="sc-btn sc-btn-secondary sc-btn-sm">Copy</button>
-          <!-- <button id="send-test-webhook" class="sc-btn sc-btn-primary sc-btn-sm whitespace-nowrap">Send test payload</button> -->
-        </div>
-        <!-- <div class="mt-3 pt-3" style="border-top: 1px solid hsl(var(--border));">
-          <div class="sc-label mb-2">Load test — fire many webhook deliveries back-to-back and watch the queue drain</div>
-          <div class="flex items-center gap-2 mb-3">
-            <label class="text-xs" style="color: hsl(var(--muted-foreground));">Count</label>
-            <input id="load-test-count" type="number" value="500" min="1" max="2000" class="sc-input w-20">
-            <label class="text-xs" style="color: hsl(var(--muted-foreground));">Concurrency</label>
-            <input id="load-test-concurrency" type="number" value="25" min="1" max="100" class="sc-input w-16">
-            <button id="start-load-test" class="sc-btn sc-btn-outline sc-btn-sm whitespace-nowrap">Start load test</button>
-          </div>
-          <pre id="load-test-progress" class="hidden text-xs overflow-auto max-h-40 whitespace-pre-wrap p-2 rounded" style="background: hsl(var(--secondary)/60%); border: 1px solid hsl(var(--border));"></pre>
-        </div> -->
       </div>
 
       <div class="flex items-center gap-3">
@@ -184,7 +182,11 @@
           <td>${statusBadge(invoice.status)}</td>
           <td class="text-xs">
             <div class="flex items-center gap-2">
-              <span style="color: hsl(var(--info));">Use →</span>
+              <button type="button" data-no-row-click data-invoice-id="${invoice.id}"
+                class="sc-row-action use-in-live-run-btn"
+                title="Open in Live Run, pre-filled">
+                <i data-lucide="arrow-right-circle"></i>
+              </button>
               <button type="button" data-no-row-click data-invoice-id="${invoice.id}"
                 class="sc-btn sc-btn-outline sc-btn-sm sync-callback-btn" ${syncable ? '' : 'disabled'}
                 title="${syncable ? 'Resend this invoice\'s current status to Aviara Connect' : 'No terminal result to sync yet'}">
@@ -193,6 +195,9 @@
             </div>
           </td>
         `;
+        row.querySelector('.use-in-live-run-btn').addEventListener('click', () => {
+          location.href = `/app-relay?invoice_id=${invoice.id}`;
+        });
         row.addEventListener('click', (e) => {
           if (e.target.closest('[data-no-row-click]')) return;
           location.href = `/app-relay?invoice_id=${invoice.id}`;
@@ -207,6 +212,7 @@
       selectAllCheckbox.checked = items.length > 0 && items.every(
         (inv) => NOT_QUEUEABLE_STATUSES.has(inv.status) || selectedInvoiceIds.has(inv.id)
       );
+      lucide.createIcons();
     }
 
     rowsBody.addEventListener('click', async (e) => {
@@ -343,20 +349,9 @@
     prevBtn.addEventListener('click', () => loadPage(currentPage - 1));
     nextBtn.addEventListener('click', () => loadPage(currentPage + 1));
 
-    const webhookUrlInput = document.getElementById('webhook-url');
-    const copyWebhookUrlBtn = document.getElementById('copy-webhook-url');
-
-    const WEBHOOK_URL = `${location.origin}/webhooks/invoices`;
-    webhookUrlInput.value = WEBHOOK_URL;
-
-    copyWebhookUrlBtn.addEventListener('click', async () => {
-      await navigator.clipboard.writeText(WEBHOOK_URL);
-      copyWebhookUrlBtn.textContent = 'Copied!';
-      setTimeout(() => { copyWebhookUrlBtn.textContent = 'Copy'; }, 1500);
-    });
-
     updateSortIndicators();
     loadPage(1);
+    lucide.createIcons();
   </script>
 </body>
 </html>

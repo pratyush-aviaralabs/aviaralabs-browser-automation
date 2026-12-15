@@ -2,23 +2,41 @@
 <html lang="en" class="h-full">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title> Relay — Schedulers</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="/theme.css">
+  <script src="/theme.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
   <script src="/auth.js"></script>
   <script>requireAuth();</script>
   <script src="/loading.js"></script>
 </head>
 <body class="h-full">
   <div class="sc-shell h-full">
-    <aside class="sc-sidebar">
-      <div class="sc-sidebar-brand">Tailgate Browser Automation</div>
-      <a href="/app-relay" class="sc-sidebar-link"><span class="num">1</span> Live Run</a>
-      <a href="/app-relay/invoices.html" class="sc-sidebar-link"><span class="num">2</span> Invoices</a>
-      <a href="/app-relay/workflow-runs.html" class="sc-sidebar-link"><span class="num">3</span> Workflow Runs</a>
-      <a href="/app-relay/schedulers.html" class="sc-sidebar-link active"><span class="num">4</span> Schedulers</a>
-      <a href="/app-relay/integrations.html" class="sc-sidebar-link"><span class="num">5</span> Integrations</a>
-      <a href="#" onclick="logout(); return false;" class="sc-sidebar-link" style="margin-top:auto;">Log out</a>
+    <div class="sc-mobile-topbar">
+      <button id="sidebar-toggle" class="sc-icon-btn" aria-label="Open menu"><i data-lucide="menu"></i></button>
+      <img class="sc-mobile-logo" data-relay-logo alt="Aviara Relay">
+    </div>
+    <div id="sidebar-backdrop" class="sc-sidebar-backdrop"></div>
+    <aside class="sc-sidebar" id="sidebar">
+      <div class="sc-sidebar-brand-row">
+        <img class="sc-sidebar-logo" data-relay-logo alt="Aviara Relay">
+        <div>
+          <span class="sc-sidebar-brand-text">Relay</span>
+          <div id="sidebar-org-name" class="sc-sidebar-org-name"></div>
+        </div>
+      </div>
+      <a href="/app-relay" class="sc-sidebar-link"><i data-lucide="play-circle"></i> Live Run</a>
+      <a href="/app-relay/invoices.html" class="sc-sidebar-link"><i data-lucide="file-text"></i> Invoices</a>
+      <a href="/app-relay/workflow-runs.html" class="sc-sidebar-link"><i data-lucide="history"></i> Workflow Runs</a>
+      <a href="/app-relay/schedulers.html" class="sc-sidebar-link active"><i data-lucide="calendar-clock"></i> Schedulers</a>
+      <a href="/app-relay/integrations.html" class="sc-sidebar-link"><i data-lucide="plug"></i> Integrations</a>
+      <a href="/app-relay/organizations.html" class="sc-sidebar-link"><i data-lucide="building-2"></i> Organizations</a>
+      <div class="sc-sidebar-footer">
+        <a href="#" onclick="logout(); return false;" class="sc-sidebar-link"><i data-lucide="log-out"></i> Log out</a>
+        <button id="theme-toggle" class="sc-icon-btn" aria-label="Toggle theme"><i id="theme-toggle-icon" data-lucide="moon"></i></button>
+      </div>
     </aside>
 
     <main class="sc-main flex flex-col gap-5 h-full">
@@ -328,6 +346,7 @@
     });
 
     loadSchedulers();
+    lucide.createIcons();
   </script>
 </body>
 </html>

@@ -104,3 +104,31 @@ def test_delete_last_superadmin_is_409(app, client, db_session):
 def test_users_router_requires_authentication(client):
     response = client.get("/users")
     assert response.status_code == 401
+
+
+def test_get_me_reports_own_identity_and_org_name(app, client, db_session):
+    # Confirmed required (2026-12-15): the sidebar shows which
+    # organization you're operating in — needs the current user's own
+    # tenant_id resolved to a real name, not just the id.
+    org = _make_tenant(db_session, name="Dev Dealer")
+    admin = _make_user(db_session, role=ROLE_ADMIN, tenant_id=org.id, email="admin@test.com")
+    _acting_as(app, admin)
+
+    response = client.get("/users/me")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["email"] == "admin@test.com"
+    assert body["role"] == "admin"
+    assert body["tenant_id"] == org.id
+    assert body["tenant_name"] == "Dev Dealer"
+
+
+def test_get_me_reports_no_org_for_a_superadmin_with_no_tenant(app, client, db_session):
+    superadmin = _make_user(db_session, role=ROLE_SUPERADMIN, tenant_id=None, email="super@test.com")
+    _acting_as(app, superadmin)
+
+    response = client.get("/users/me")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["tenant_id"] is None
+    assert body["tenant_name"] is None

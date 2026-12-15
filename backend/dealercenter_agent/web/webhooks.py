@@ -21,12 +21,17 @@ FastAPI run it in its worker threadpool instead, so concurrent webhook
 deliveries actually run concurrently rather than serializing on one
 thread."""
 
-from fastapi import APIRouter, HTTPException
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel
 from sqlalchemy import select
 
+from ..auth.backend import require_superadmin
+from ..auth.webhook_keys import create_webhook_api_key, revoke_webhook_api_key, verify_webhook_api_key
 from ..config import DBConfig
 from ..db.engine import get_session_factory
-from ..db.models import Invoice, Tenant
+from ..db.models import Invoice, Tenant, User, WebhookApiKey
 from ..ingestion import status as s
 from ..ingestion.jobs import process_invoice_ingestion
 from ..ingestion.mapper import InvalidWebhookPayload, invoice_fields_from_payload
@@ -46,8 +51,25 @@ def _get_or_create_default_tenant(session) -> Tenant:
     return tenant
 
 
+def _require_webhook_api_key(
+    x_webhook_api_key: str | None = Header(default=None),
+) -> WebhookApiKey:
+    # Public, unauthenticated-until-now endpoint — production logs
+    # showed it being actively probed for SSRF via file_url (see
+    # ingestion/jobs.py's UnsafeDownloadUrlError). One key per sender
+    # (DealerCenter, DocuSensa, ...), checked by hash — see
+    # auth/webhook_keys.py for why only the hash is ever stored.
+    if not x_webhook_api_key:
+        raise HTTPException(401, "missing X-Webhook-Api-Key header")
+    with _SESSION_FACTORY() as session:
+        key = verify_webhook_api_key(session, x_webhook_api_key)
+    if key is None:
+        raise HTTPException(401, "invalid or revoked API key")
+    return key
+
+
 @router.post("/webhooks/invoices")
-def ingest_invoice_webhook(payload: dict):
+def ingest_invoice_webhook(payload: dict, _api_key: WebhookApiKey = Depends(_require_webhook_api_key)):
     try:
         fields = invoice_fields_from_payload(payload)
     except InvalidWebhookPayload as exc:
@@ -93,6 +115,61 @@ def ingest_invoice_webhook(payload: dict):
             raise HTTPException(503, f"failed to enqueue ingestion job: {exc}")
 
     return {"status": "accepted", "invoice_id": invoice_id}
+
+
+class WebhookApiKeyCreateRequest(BaseModel):
+    label: str
+    expires_at: datetime | None = None
+
+
+class WebhookApiKeyCreateResponse(BaseModel):
+    id: int
+    label: str
+    raw_key: str
+    created_at: datetime
+    expires_at: datetime | None
+
+
+class WebhookApiKeyResponse(BaseModel):
+    id: int
+    label: str
+    created_at: datetime
+    expires_at: datetime | None
+    revoked_at: datetime | None
+    last_used_at: datetime | None
+
+
+def _to_key_response(row: WebhookApiKey) -> WebhookApiKeyResponse:
+    return WebhookApiKeyResponse(
+        id=row.id, label=row.label, created_at=row.created_at,
+        expires_at=row.expires_at, revoked_at=row.revoked_at, last_used_at=row.last_used_at,
+    )
+
+
+@router.post("/webhook-api-keys", status_code=201, response_model=WebhookApiKeyCreateResponse)
+def post_webhook_api_key(body: WebhookApiKeyCreateRequest, actor: User = Depends(require_superadmin)):
+    with _SESSION_FACTORY() as session:
+        row, raw_key = create_webhook_api_key(
+            session, label=body.label, expires_at=body.expires_at, created_by_user_id=actor.id
+        )
+        session.commit()
+        return WebhookApiKeyCreateResponse(
+            id=row.id, label=row.label, raw_key=raw_key, created_at=row.created_at, expires_at=row.expires_at,
+        )
+
+
+@router.get("/webhook-api-keys", response_model=list[WebhookApiKeyResponse])
+def list_webhook_api_keys(actor: User = Depends(require_superadmin)):
+    with _SESSION_FACTORY() as session:
+        rows = session.query(WebhookApiKey).order_by(WebhookApiKey.created_at.desc()).all()
+        return [_to_key_response(row) for row in rows]
+
+
+@router.post("/webhook-api-keys/{key_id}/revoke", status_code=204)
+def post_revoke_webhook_api_key(key_id: int, actor: User = Depends(require_superadmin)):
+    with _SESSION_FACTORY() as session:
+        if not revoke_webhook_api_key(session, key_id):
+            raise HTTPException(404, f"no webhook API key with id {key_id}")
 
 
 @router.get("/organization/connectors/dealercenter/callback/{token}/")

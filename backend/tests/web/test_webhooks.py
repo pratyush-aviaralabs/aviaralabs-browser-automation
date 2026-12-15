@@ -4,6 +4,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from dealercenter_agent.auth.webhook_keys import create_webhook_api_key
 from dealercenter_agent.db.models import Base, Invoice
 from dealercenter_agent.ingestion import status as s
 from dealercenter_agent.web import app as app_module
@@ -51,14 +52,19 @@ def client(monkeypatch):
     fake_queue = FakeQueue()
     monkeypatch.setattr(webhooks_module, "get_invoice_ingestion_queue", lambda: fake_queue)
 
+    with session_factory() as session:
+        _row, raw_key = create_webhook_api_key(session, label="DealerCenter")
+        session.commit()
+
     test_client = TestClient(app_module.app)
     test_client.fake_queue = fake_queue
     test_client.session_factory = session_factory
+    test_client.valid_api_key_headers = {"X-Webhook-Api-Key": raw_key}
     return test_client
 
 
 def test_webhook_creates_invoice_and_enqueues_ingestion_job(client):
-    resp = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD)
+    resp = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD, headers=client.valid_api_key_headers)
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "accepted"
@@ -87,8 +93,8 @@ def test_webhook_accepts_a_repeated_invoice_id_as_a_new_row(client):
     # job. A true duplicate is still caught downstream, at the point
     # that actually matters (CostAddTool's own EXISTS check against
     # DealerCenter's live data), not rejected here.
-    first = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD)
-    second = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD)
+    first = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD, headers=client.valid_api_key_headers)
+    second = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD, headers=client.valid_api_key_headers)
 
     assert first.json()["status"] == "accepted"
     assert second.json()["status"] == "accepted"
@@ -112,7 +118,7 @@ def test_webhook_rolls_back_invoice_row_when_enqueue_fails(client):
 
     client.fake_queue.enqueue = broken_enqueue
 
-    resp = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD)
+    resp = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD, headers=client.valid_api_key_headers)
     assert resp.status_code == 503
 
     with client.session_factory() as session:
@@ -121,19 +127,45 @@ def test_webhook_rolls_back_invoice_row_when_enqueue_fails(client):
     # Fix the queue back up and retry — it must create a fresh row and
     # actually enqueue this time, not silently no-op as a duplicate.
     client.fake_queue.enqueue = lambda func, *a, **kw: client.fake_queue.enqueued.append((func, a, kw))
-    retry = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD)
+    retry = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD, headers=client.valid_api_key_headers)
     assert retry.json()["status"] == "accepted"
     assert len(client.fake_queue.enqueued) == 1
 
 
+def test_webhook_rejects_requests_with_no_api_key(client):
+    resp = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD)
+    assert resp.status_code == 401
+    with client.session_factory() as session:
+        assert session.query(Invoice).count() == 0
+
+
+def test_webhook_rejects_an_unknown_api_key(client):
+    resp = client.post(
+        "/webhooks/invoices", json=SAMPLE_PAYLOAD, headers={"X-Webhook-Api-Key": "whk_live_not-a-real-key"}
+    )
+    assert resp.status_code == 401
+
+
+def test_webhook_rejects_a_revoked_api_key(client):
+    from dealercenter_agent.auth.webhook_keys import create_webhook_api_key, revoke_webhook_api_key
+
+    with client.session_factory() as session:
+        row, raw_key = create_webhook_api_key(session, label="DocuSensa")
+        session.commit()
+        revoke_webhook_api_key(session, row.id)
+
+    resp = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD, headers={"X-Webhook-Api-Key": raw_key})
+    assert resp.status_code == 401
+
+
 def test_webhook_rejects_payload_missing_required_field(client):
     bad_payload = {**SAMPLE_PAYLOAD, "invoice_id": None}
-    resp = client.post("/webhooks/invoices", json=bad_payload)
+    resp = client.post("/webhooks/invoices", json=bad_payload, headers=client.valid_api_key_headers)
     assert resp.status_code == 422
 
 
 def test_callback_status_endpoint_reports_current_status(client):
-    create = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD)
+    create = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD, headers=client.valid_api_key_headers)
     invoice_id = create.json()["invoice_id"]
 
     resp = client.get("/organization/connectors/dealercenter/callback/abc123signed/")
@@ -150,8 +182,8 @@ def test_callback_status_endpoint_404s_on_unknown_token(client):
 
 
 def test_callback_status_endpoint_resolves_to_latest_row_when_duplicated(client):
-    first = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD)
-    second = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD)
+    first = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD, headers=client.valid_api_key_headers)
+    second = client.post("/webhooks/invoices", json=SAMPLE_PAYLOAD, headers=client.valid_api_key_headers)
     assert first.json()["invoice_id"] != second.json()["invoice_id"]
 
     with client.session_factory() as session:

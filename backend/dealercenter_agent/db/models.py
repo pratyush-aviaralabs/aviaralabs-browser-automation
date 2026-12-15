@@ -327,3 +327,28 @@ class DealerCenterCredentials(Base):
     password: Mapped[str] = mapped_column(String(1024))
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
     updated_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class WebhookApiKey(Base):
+    """Authenticates inbound requests to /webhooks/invoices — a public,
+    previously-unauthenticated endpoint that production logs showed
+    being actively probed for SSRF (see ingestion/jobs.py's
+    UnsafeDownloadUrlError). One row per sender (DealerCenter,
+    DocuSensa, ...), each independently revocable, so compromising or
+    retiring one sender's key never touches another's.
+
+    Only key_hash is ever stored — the raw key is generated, shown to
+    the admin exactly once, and never persisted or retrievable again,
+    same principle as a password: this table only ever needs to check
+    a presented key against what's on file, never read one back out."""
+
+    __tablename__ = "webhook_api_keys"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    label: Mapped[str] = mapped_column(String(255))
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
