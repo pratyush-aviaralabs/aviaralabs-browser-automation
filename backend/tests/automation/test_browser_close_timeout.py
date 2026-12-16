@@ -21,7 +21,10 @@ import subprocess
 import threading
 import time
 
+import pytest
+
 from dealercenter_agent.automation.playwright_driver import (
+    HardDeadlineExceeded,
     _close_with_timeout,
     _descendant_pids,
     _kill_pids,
@@ -75,6 +78,29 @@ def test_close_with_timeout_kills_and_returns_false_promptly_when_close_hangs_bu
     # The real proof: this call must return promptly once the killed
     # resource reacts, not after the full 5s hang.
     assert elapsed < 1.0
+
+
+def test_close_with_timeout_reraises_hard_deadline_exceeded_even_if_its_own_timer_already_fired():
+    """A HardDeadlineExceeded means an EXTERNAL hard-deadline mechanism
+    (jobs.py's SIGALRM wrapper) decided the whole pipeline — not just
+    this close() call — ran too long. _close_with_timeout must never
+    swallow that, even when its OWN timer already fired first (the
+    exact production sequence: our kill-timer fires, close() still
+    doesn't react, and only later does the outer SIGALRM interrupt it)
+    — which is indistinguishable, by exception type alone, from "close()
+    raised because our own kill reached it", the one case that IS
+    swallowed."""
+    own_timer_fired = threading.Event()
+
+    def _blocks_until_killed_then_raises_hard_deadline():
+        own_timer_fired.wait(timeout=2.0)
+        raise HardDeadlineExceeded("pipeline exceeded its hard limit")
+
+    browser = _FakeBrowser(close_delay_seconds=0.0)
+    browser.close = _blocks_until_killed_then_raises_hard_deadline
+
+    with pytest.raises(HardDeadlineExceeded):
+        _close_with_timeout(browser, timeout_seconds=0.1, on_timeout=own_timer_fired.set)
 
 
 def test_descendant_pids_finds_a_spawned_child_process():

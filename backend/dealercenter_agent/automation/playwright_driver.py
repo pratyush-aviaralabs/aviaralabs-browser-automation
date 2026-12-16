@@ -234,6 +234,19 @@ class PlaywrightDriver(BrowserDriver):
         self.page.screenshot(path=path)
 
 
+class HardDeadlineExceeded(Exception):
+    """Raised by an external hard-deadline mechanism (jobs.py's SIGALRM
+    wrapper around the whole pipeline+cleanup) to forcibly interrupt
+    whatever Playwright call is currently blocked. _close_with_timeout
+    always re-raises this — never swallows it the way it swallows a
+    close()-triggered exception that followed its OWN kill — because
+    this is confirmed necessary (2026-12-16): killing the browser's OS
+    process alone did not reliably unblock a stuck browser.close() in
+    production, leaving the worker stuck for 9+ hours anyway. A signal
+    delivered to the calling thread is what actually guarantees the
+    call unblocks, wherever it's stuck."""
+
+
 def _direct_children(pid: int) -> set[int]:
     """Direct children of pid, read from /proc (Linux-only — matches
     every environment this runs in, dev and production). Best-effort:
@@ -317,6 +330,8 @@ def _close_with_timeout(
     timer.start()
     try:
         browser.close()
+    except HardDeadlineExceeded:
+        raise
     except Exception:
         if not timed_out.is_set():
             raise

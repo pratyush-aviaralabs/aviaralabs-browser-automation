@@ -13,11 +13,13 @@ time, the job fails fast with a clear reason pointing at the
 Integrations page rather than hanging forever waiting for a code
 nobody can supply."""
 
+import signal
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from ..automation.gmail_mfa import GmailMfaCodeProvider
-from ..automation.playwright_driver import create_playwright_driver
+from ..automation.playwright_driver import HardDeadlineExceeded, create_playwright_driver
 from ..config import DBConfig
 from ..db.dealer_credentials import get_dealercenter_credentials
 from ..db.engine import get_session_factory
@@ -49,6 +51,36 @@ WORKFLOW_STEP_NAMES = [
     "FileUploadTool",
     "VerifyFileUploadTool",
 ]
+
+# Confirmed required (2026-12-16): bounding just browser.close() with a
+# kill-on-timeout (see playwright_driver._close_with_timeout) was NOT
+# enough — in production, the killed OS process still didn't unblock
+# the Python call waiting on it, stalling this single-threaded worker
+# for 9+ hours with 233 jobs backed up behind it. A real run normally
+# finishes in 1-3 minutes (confirmed from production ToolRun timings);
+# 300s is generous headroom above that while still bounding the worst
+# case far below "hours." SIGALRM works here specifically because this
+# function runs in RQ SimpleWorker's own main thread (scripts/
+# run_workflow_worker.py) — no threads, no forking — unlike runner.py's
+# background-thread usage of the same create_playwright_driver, which
+# stays on the softer kill-based bound.
+PIPELINE_HARD_TIMEOUT_SECONDS = 300
+
+
+@contextmanager
+def _hard_deadline(seconds: float):
+    def _on_alarm(signum, frame):
+        raise HardDeadlineExceeded(
+            f"pipeline exceeded its {seconds}s hard limit and was forcibly interrupted"
+        )
+
+    previous_handler = signal.signal(signal.SIGALRM, _on_alarm)
+    signal.alarm(int(seconds))
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous_handler)
 
 
 def _get_or_create_workflow(session) -> Workflow:
@@ -137,6 +169,13 @@ class _RunTracker:
             reason = exc.reason
             if self.failure_reason is None:
                 self.failure_reason = f"{tool_name}: {reason}"
+        except HardDeadlineExceeded:
+            # Must keep propagating — this step didn't just fail, the
+            # WHOLE pipeline's hard deadline fired. Recording it as a
+            # normal step failure here would let the code fall through
+            # to later steps (and cleanup) with no deadline protection
+            # left, since the SIGALRM that raised this is one-shot.
+            raise
         except Exception as exc:  # noqa: BLE001 - must not crash the job, same reasoning as runner.py
             result = None
             status_label = "failed"
@@ -214,78 +253,82 @@ def process_workflow_run(invoice_id: int) -> None:
             cost_verified = False
 
             try:
-                with create_playwright_driver(headless=True, storage_state=_load_saved_state()) as driver:
-                    username, password = get_dealercenter_credentials(_SESSION_FACTORY)
-                    login_result = tracker.run_step(
-                        "LoginTool",
-                        lambda: LoginTool().run(
-                            driver,
-                            username=username,
-                            password=password,
-                            mfa_code_provider=GmailMfaCodeProvider(emit=lambda payload: None, session_factory=_SESSION_FACTORY),
-                        ),
-                    )
-
-                    if login_result is not None:
-                        search_result = tracker.run_step(
-                            "SearchInvoiceTool",
-                            lambda: SearchInvoiceTool().run(
+                with _hard_deadline(PIPELINE_HARD_TIMEOUT_SECONDS):
+                    with create_playwright_driver(headless=True, storage_state=_load_saved_state()) as driver:
+                        username, password = get_dealercenter_credentials(_SESSION_FACTORY)
+                        login_result = tracker.run_step(
+                            "LoginTool",
+                            lambda: LoginTool().run(
                                 driver,
-                                vin=invoice.vin,
-                                stock_number=invoice.stock_number,
-                                po_number=invoice.po_number,
-                                customer_name=(invoice.payload_json or {})
-                                .get("raw_data", {})
-                                .get("bill_to_name"),
+                                username=username,
+                                password=password,
+                                mfa_code_provider=GmailMfaCodeProvider(
+                                    emit=lambda payload: None, session_factory=_SESSION_FACTORY
+                                ),
                             ),
                         )
 
-                        if search_result is not None:
-                            category = (invoice.payload_json or {}).get("category", "Repair")
-                            for attempt in range(1, MAX_SAVE_ATTEMPTS + 1):
-                                cost_add_result = tracker.run_step(
-                                    f"CostAddTool (attempt {attempt})",
-                                    lambda: CostAddTool().run(
-                                        driver,
-                                        category=category,
-                                        cost=invoice.grand_total,
-                                        invoice_date=invoice.invoice_date,
-                                        vendor_name=invoice.vendor_name,
-                                        memo=invoice.invoice_number,
-                                    ),
-                                )
-                                if cost_add_result is None or cost_add_result.status.name != "SUCCESS":
-                                    break
+                        if login_result is not None:
+                            search_result = tracker.run_step(
+                                "SearchInvoiceTool",
+                                lambda: SearchInvoiceTool().run(
+                                    driver,
+                                    vin=invoice.vin,
+                                    stock_number=invoice.stock_number,
+                                    po_number=invoice.po_number,
+                                    customer_name=(invoice.payload_json or {})
+                                    .get("raw_data", {})
+                                    .get("bill_to_name"),
+                                ),
+                            )
 
-                                verify_cost_result = tracker.run_step(
-                                    f"VerifyCostAddTool (attempt {attempt})",
-                                    lambda: VerifyCostAddTool().run(
-                                        driver, memo=invoice.invoice_number, expected_cost=invoice.grand_total
-                                    ),
-                                )
-                                cost_verified = (
-                                    verify_cost_result is not None and verify_cost_result.status.name == "SUCCESS"
-                                )
-                                if cost_verified:
-                                    break
-
-                            if invoice.local_pdf_path:
-                                upload_result = tracker.run_step(
-                                    "FileUploadTool",
-                                    lambda: FileUploadTool().run(
-                                        driver,
-                                        local_pdf_path=invoice.local_pdf_path,
-                                        invoice_number=invoice.invoice_number,
-                                    ),
-                                )
-                                if upload_result is not None and upload_result.status == ToolStatus.SUCCESS:
-                                    uploaded_as = upload_result.data["uploaded_as"]
-                                    tracker.run_step(
-                                        "VerifyFileUploadTool",
-                                        lambda: VerifyFileUploadTool().run(driver, file_name=uploaded_as),
+                            if search_result is not None:
+                                category = (invoice.payload_json or {}).get("category", "Repair")
+                                for attempt in range(1, MAX_SAVE_ATTEMPTS + 1):
+                                    cost_add_result = tracker.run_step(
+                                        f"CostAddTool (attempt {attempt})",
+                                        lambda: CostAddTool().run(
+                                            driver,
+                                            category=category,
+                                            cost=invoice.grand_total,
+                                            invoice_date=invoice.invoice_date,
+                                            vendor_name=invoice.vendor_name,
+                                            memo=invoice.invoice_number,
+                                        ),
                                     )
-                            else:
-                                tracker.needs_validation = True
+                                    if cost_add_result is None or cost_add_result.status.name != "SUCCESS":
+                                        break
+
+                                    verify_cost_result = tracker.run_step(
+                                        f"VerifyCostAddTool (attempt {attempt})",
+                                        lambda: VerifyCostAddTool().run(
+                                            driver, memo=invoice.invoice_number, expected_cost=invoice.grand_total
+                                        ),
+                                    )
+                                    cost_verified = (
+                                        verify_cost_result is not None
+                                        and verify_cost_result.status.name == "SUCCESS"
+                                    )
+                                    if cost_verified:
+                                        break
+
+                                if invoice.local_pdf_path:
+                                    upload_result = tracker.run_step(
+                                        "FileUploadTool",
+                                        lambda: FileUploadTool().run(
+                                            driver,
+                                            local_pdf_path=invoice.local_pdf_path,
+                                            invoice_number=invoice.invoice_number,
+                                        ),
+                                    )
+                                    if upload_result is not None and upload_result.status == ToolStatus.SUCCESS:
+                                        uploaded_as = upload_result.data["uploaded_as"]
+                                        tracker.run_step(
+                                            "VerifyFileUploadTool",
+                                            lambda: VerifyFileUploadTool().run(driver, file_name=uploaded_as),
+                                        )
+                                else:
+                                    tracker.needs_validation = True
             except Exception as exc:
                 tracker.failed = True
                 if tracker.failure_reason is None:

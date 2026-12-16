@@ -1,3 +1,4 @@
+import time
 from datetime import date
 
 import httpx
@@ -285,3 +286,37 @@ def test_session_lock_already_held_marks_invoice_failed_without_workflow_run(db,
 
 def test_unknown_invoice_id_is_a_noop(db):
     jobs.process_workflow_run(999999)  # must not raise
+
+
+def test_a_tool_call_that_hangs_forever_is_forcibly_interrupted_by_the_hard_deadline(
+    db, monkeypatch, callback_calls
+):
+    """Confirmed required (2026-12-16): bounding just browser.close()
+    was not enough — a hang anywhere in the pipeline could still stall
+    this single-threaded worker indefinitely, as happened in production
+    for 9+ hours. The hard deadline must forcibly interrupt it."""
+    invoice_id = _make_invoice(db)
+    monkeypatch.setattr(jobs, "PIPELINE_HARD_TIMEOUT_SECONDS", 1)
+
+    class _HangingLoginTool(_FakeTool):
+        def run(self, *args, **kwargs):
+            time.sleep(30)  # far longer than the 1s hard deadline
+            raise AssertionError("should never reach this line")
+
+    monkeypatch.setattr(jobs, "LoginTool", _HangingLoginTool)
+
+    start = time.monotonic()
+    jobs.process_workflow_run(invoice_id)
+    elapsed = time.monotonic() - start
+
+    assert elapsed < 10  # the real proof: bounded near the 1s deadline, not the 30s hang
+    with db() as session:
+        invoice = session.get(Invoice, invoice_id)
+        assert invoice.status == s.FAILED
+        run = session.scalars(select(WorkflowRun).where(WorkflowRun.invoice_id == invoice_id)).one()
+        assert run.status == "failed"
+        assert run.finished_at is not None
+
+    assert len(callback_calls) == 1
+    assert callback_calls[0]["status"] == "failed"
+    assert "forcibly interrupted" in callback_calls[0]["message"]
