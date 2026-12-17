@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from ..automation.base import BrowserDriver
 from .base import StepFailure, Tool, ToolResult, ToolStatus
+from .dealercenter_dialogs import SAVE_CONFIRMATION_DIALOG_XPATH, SAVE_CONFIRMATION_YES_SELECTOR
 
 VALID_CATEGORIES = ("Repair", "Other")
 
@@ -153,16 +154,9 @@ COST_ADDS_CLOSE_SELECTOR = COST_ADDS_DIALOG_XPATH + "//button[@title='Close']"
 # dialog, not fighting the Cost Adds dialog's own backdrop the way the
 # in-dialog Save button was. Clicking "Yes" here is the reliable save
 # path; clicking the in-dialog Save button directly is what's been
-# intermittently/silently failing this whole time. Title text sits in
-# a nested <div> inside the titlebar span, not directly on the span —
-# same direct-titlebar-child scoping as COST_ADDS_DIALOG_XPATH/
-# VENDOR_DIALOG_XPATH, just one level deeper.
-SAVE_CONFIRMATION_DIALOG_XPATH = (
-    "xpath=//div[@role='dialog']"
-    "[kendo-dialog-titlebar/span[contains(@class,'k-dialog-title')]"
-    "//div[normalize-space(text())='Save Confirmation']]"
-)
-SAVE_CONFIRMATION_YES_SELECTOR = SAVE_CONFIRMATION_DIALOG_XPATH + " >> button:has-text('Yes')"
+# intermittently/silently failing this whole time. See
+# dealercenter_dialogs.py — this same dialog also turned out to be what
+# was blocking FileUploadTool's Files-tab click (confirmed 2026-12-17).
 # The REAL in-dialog Save button — confirmed live (2026-11-18) via a
 # full button dump of the Cost Adds dialog: it has NO "save-btn" class
 # at all (that belongs exclusively to the page's own top-toolbar Save,

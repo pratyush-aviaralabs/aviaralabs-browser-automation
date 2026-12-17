@@ -3,6 +3,7 @@ from pathlib import Path
 
 from ..automation.base import BrowserDriver
 from .base import StepFailure, Tool, ToolResult, ToolStatus
+from .dealercenter_dialogs import SAVE_CONFIRMATION_YES_SELECTOR
 
 MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024  # DealerCenter's own stated upload limit
 MAX_GRID_PAGES = 20  # safety cap, not an expected real page count
@@ -55,6 +56,17 @@ DUPLICATE_FILENAME_ERROR_SELECTOR = "text=/There is already a file named/i"
 # retrying the wait+click sequence (see FILES_TAB_CLICK_MAX_ATTEMPTS)
 # gives it more total chances to clear instead of failing on the very
 # first miss.
+#
+# Confirmed required (2026-12-17), via a live production run's
+# screenshot and Inspector outerHTML dump: the overlay that actually
+# blocks this click is, at least some of the time, DealerCenter's own
+# real "Save Confirmation" dialog (see dealercenter_dialogs.py) —
+# popped by switching to the Files tab while some residual dirty state
+# lingers, even though CostAddTool's save was already verified. That is
+# NOT a closing animation; nothing auto-dismisses it, which is exactly
+# why every one of those production failures burned the FULL 3-attempt
+# budget (never once succeeding on a later attempt) instead of clearing
+# after one retry — a plain .k-overlay wait can wait forever on it.
 LINGERING_OVERLAY_SELECTOR = ".k-overlay"
 FILES_TAB_CLICK_MAX_ATTEMPTS = 3
 
@@ -158,6 +170,12 @@ class FileUploadTool(Tool):
         # one 10s wait.
         last_exc: Exception | None = None
         for _ in range(FILES_TAB_CLICK_MAX_ATTEMPTS):
+            # Checked every attempt, not just once — confirmed live
+            # (2026-12-17) this dialog can be the actual overlay a
+            # failing attempt is still stuck behind, so a retry must
+            # clear it too, not just the first try.
+            if driver.wait_visible(SAVE_CONFIRMATION_YES_SELECTOR, timeout_ms=2000):
+                driver.force_click(SAVE_CONFIRMATION_YES_SELECTOR)
             driver.wait_hidden(LINGERING_OVERLAY_SELECTOR, timeout_ms=10000)
             try:
                 driver.click(FILES_TAB_SELECTOR)

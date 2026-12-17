@@ -1,8 +1,10 @@
 import pytest
 
 from dealercenter_agent.tools.base import StepFailure, ToolStatus
+from dealercenter_agent.tools.dealercenter_dialogs import SAVE_CONFIRMATION_YES_SELECTOR
 from dealercenter_agent.tools.file_upload_tool import (
     BROWSE_BUTTON_SELECTOR,
+    DUPLICATE_FILENAME_ERROR_SELECTOR,
     FILES_TAB_CLICK_MAX_ATTEMPTS,
     FILES_TAB_SELECTOR,
     LINGERING_OVERLAY_SELECTOR,
@@ -89,6 +91,42 @@ def test_upload_retries_the_files_tab_click_if_blocked_by_a_lingering_overlay(
     assert result.status == ToolStatus.SUCCESS
     assert state["attempts"] == 3
     assert driver.wait_hidden_calls == [LINGERING_OVERLAY_SELECTOR] * 3
+
+
+def test_upload_dismisses_a_stray_save_confirmation_dialog_before_the_files_tab_click(
+    fake_driver_no_matching_files, small_pdf
+):
+    """Confirmed live (2026-12-17), via a production live-run screenshot
+    and Inspector outerHTML dump: the "lingering overlay" blocking this
+    click is sometimes a REAL "Save Confirmation" dialog (DealerCenter's
+    own unsaved-changes prompt, popped by switching tabs with some
+    residual dirty state left over even after CostAddTool's own save
+    was already verified) — not a closing-animation backdrop. Waiting
+    for it to vanish on its own (the old behavior) never works, since
+    nothing auto-dismisses a real pending confirmation; every production
+    failure of this shape burned the full 3-attempt budget for exactly
+    that reason. It must be detected and dismissed (clicking "Yes") up
+    front, before the Files tab click is ever attempted."""
+    driver = fake_driver_no_matching_files
+    state = {"dialog_visible": True}
+
+    def on_wait_visible(selector, timeout_ms):
+        if selector == SAVE_CONFIRMATION_YES_SELECTOR:
+            return state["dialog_visible"]
+        return selector != DUPLICATE_FILENAME_ERROR_SELECTOR
+
+    def on_click(selector):
+        if selector == SAVE_CONFIRMATION_YES_SELECTOR:
+            state["dialog_visible"] = False
+
+    driver.on_wait_visible = on_wait_visible
+    driver.on_click = on_click
+
+    result = FileUploadTool().run(driver, local_pdf_path=str(small_pdf), invoice_number="110011350")
+
+    assert result.status == ToolStatus.SUCCESS
+    assert SAVE_CONFIRMATION_YES_SELECTOR in driver.clicks
+    assert driver.clicks.index(SAVE_CONFIRMATION_YES_SELECTOR) < driver.clicks.index(FILES_TAB_SELECTOR)
 
 
 def test_upload_fails_clearly_after_exhausting_files_tab_click_retries(

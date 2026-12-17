@@ -22,6 +22,7 @@ from dealercenter_agent.tools.cost_add_tool import (
     VENDOR_RESULT_ROW_SELECTOR,
     VENDOR_SEARCH_INPUT_SELECTOR,
 )
+from dealercenter_agent.tools.dealercenter_dialogs import SAVE_CONFIRMATION_YES_SELECTOR
 from dealercenter_agent.tools.file_upload_tool import (
     DUPLICATE_FILENAME_ERROR_SELECTOR,
     EXISTING_FILE_NAME_SELECTOR,
@@ -627,10 +628,14 @@ def fake_driver_cost_add_modal_never_opens() -> FakeBrowserDriver:
 @pytest.fixture
 def fake_driver_no_matching_files() -> FakeBrowserDriver:
     driver = FakeBrowserDriver()
-    # Everything "appears" except the duplicate-filename error dialog —
-    # a bare lambda-True-for-everything would wrongly trigger that
-    # branch too and turn every "normal success" test into EXISTS.
-    driver.on_wait_visible = lambda sel, t: sel != DUPLICATE_FILENAME_ERROR_SELECTOR
+    # Everything "appears" except the duplicate-filename error dialog
+    # and the Save Confirmation dialog — a bare lambda-True-for-everything
+    # would wrongly trigger those branches too and turn every "normal
+    # success" test into EXISTS or an unwanted dialog-dismiss click.
+    driver.on_wait_visible = lambda sel, t: sel not in (
+        DUPLICATE_FILENAME_ERROR_SELECTOR,
+        SAVE_CONFIRMATION_YES_SELECTOR,
+    )
     # The new upload "appears" only after upload_via_button has actually
     # been called — models the real grid, where the row doesn't exist
     # until the upload happens, so wait_for_file_across_pages' first
