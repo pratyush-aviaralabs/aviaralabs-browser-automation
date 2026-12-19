@@ -54,6 +54,9 @@
           <option value="success">Success</option>
           <option value="failed">Failed</option>
         </select>
+        <select id="failure-category-filter" class="sc-select">
+          <option value="">All failure reasons</option>
+        </select>
       </div>
 
       <div class="sc-card sc-table-wrap">
@@ -123,6 +126,7 @@
     let currentPage = 1;
     let SEARCH_TERM = '';
     let STATUS_FILTER = '';
+    let FAILURE_CATEGORY_FILTER = '';
     let SORT_BY = 'started_at';
     let SORT_DIR = 'desc';
 
@@ -138,6 +142,7 @@
     const closeDetailBtn = document.getElementById('close-detail');
     const searchInput = document.getElementById('search-input');
     const statusFilter = document.getElementById('status-filter');
+    const failureCategoryFilter = document.getElementById('failure-category-filter');
     const sortableHeaders = document.querySelectorAll('th[data-sort-by]');
 
     const STATUS_BADGE = {
@@ -180,7 +185,10 @@
         row.innerHTML = `
           <td class="font-medium">${run.invoice_number || '—'}</td>
           <td>${run.workflow_name || '—'}</td>
-          <td>${statusBadge(run.status)}</td>
+          <td>
+            ${statusBadge(run.status)}
+            ${run.failure_category ? `<div class="text-xs" style="color: hsl(var(--muted-foreground));">${prettyFailureCategory(run.failure_category)}</div>` : ''}
+          </td>
           <td style="color: hsl(var(--muted-foreground));">${fmtTime(run.started_at)}</td>
           <td style="color: hsl(var(--muted-foreground));">${fmtTime(run.finished_at)}</td>
           <td class="text-xs">
@@ -216,7 +224,35 @@
       });
       if (SEARCH_TERM) params.set('search', SEARCH_TERM);
       if (STATUS_FILTER) params.set('status', STATUS_FILTER);
+      if (FAILURE_CATEGORY_FILTER) params.set('failure_category', FAILURE_CATEGORY_FILTER);
       return params.toString();
+    }
+
+    // "upload.overlay_blocked" -> "Upload: overlay blocked" — readable
+    // without a hardcoded label per category, so a brand new failure
+    // shape (classify_failure's own "<Tool>.other" fallback) still
+    // shows up as something sensible instead of needing a code change
+    // just to be filterable.
+    function prettyFailureCategory(category) {
+      const [group, ...rest] = category.split('.');
+      const detail = rest.join('.').replace(/_/g, ' ');
+      const capitalizedGroup = group.charAt(0).toUpperCase() + group.slice(1);
+      return detail ? `${capitalizedGroup}: ${detail}` : capitalizedGroup;
+    }
+
+    async function loadFailureCategoryOptions() {
+      const resp = await authFetch('/workflow-runs/failure-categories');
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const previousValue = failureCategoryFilter.value;
+      failureCategoryFilter.innerHTML = '<option value="">All failure reasons</option>';
+      for (const { category, count } of data.categories) {
+        const option = document.createElement('option');
+        option.value = category;
+        option.textContent = `${prettyFailureCategory(category)} (${count})`;
+        failureCategoryFilter.appendChild(option);
+      }
+      failureCategoryFilter.value = previousValue;
     }
 
     function updateSortIndicators() {
@@ -287,6 +323,11 @@
       loadPage(1);
     });
 
+    failureCategoryFilter.addEventListener('change', () => {
+      FAILURE_CATEGORY_FILTER = failureCategoryFilter.value;
+      loadPage(1);
+    });
+
     for (const th of sortableHeaders) {
       th.addEventListener('click', () => {
         const sortBy = th.dataset.sortBy;
@@ -306,6 +347,7 @@
     nextBtn.addEventListener('click', () => loadPage(currentPage + 1));
 
     updateSortIndicators();
+    loadFailureCategoryOptions();
     loadPage(1);
     lucide.createIcons();
   </script>

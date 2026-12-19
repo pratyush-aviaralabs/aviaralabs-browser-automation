@@ -60,6 +60,7 @@ def client(monkeypatch):
                     invoice_id=invoice_b.id,
                     workflow_id=workflow.id,
                     status="failed",
+                    failure_category="upload.overlay_blocked",
                     started_at=datetime(2026, 11, 2, 9, 0),
                     finished_at=datetime(2026, 11, 2, 9, 1),
                 ),
@@ -106,6 +107,19 @@ def test_list_workflow_runs_filters_by_status(client):
     resp = client.get("/workflow-runs", params={"status": "failed"})
     numbers = [item["invoice_number"] for item in resp.json()["items"]]
     assert numbers == ["INV-2002"]
+
+
+def test_list_workflow_runs_filters_by_failure_category(client):
+    resp = client.get("/workflow-runs", params={"failure_category": "upload.overlay_blocked"})
+    numbers = [item["invoice_number"] for item in resp.json()["items"]]
+    assert numbers == ["INV-2002"]
+
+
+def test_list_workflow_runs_failure_categories_facet_returns_counts(client):
+    resp = client.get("/workflow-runs/failure-categories")
+    assert resp.status_code == 200
+    categories = {row["category"]: row["count"] for row in resp.json()["categories"]}
+    assert categories == {"upload.overlay_blocked": 1}
 
 
 def test_list_workflow_runs_sorts_by_started_at_ascending(client):

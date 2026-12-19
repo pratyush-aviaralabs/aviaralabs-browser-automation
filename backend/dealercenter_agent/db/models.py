@@ -63,6 +63,11 @@ class Invoice(Base):
     # PROCESSED_BUT_NEED_TO_VALIDATE (30 chars), well past the original
     # String(20). See ingestion/status.py for the full vocabulary.
     status: Mapped[str] = mapped_column(String(40), default="QUEUED")
+    # Denormalized from the invoice's most recent WorkflowRun — set
+    # whenever a run fails (see workflow/failure_classifier.py), cleared
+    # (None) on success. Lets the Invoices page filter by "same type of
+    # failure" without joining WorkflowRun/ToolRun per row.
+    failure_category: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
     # The upstream system's own id for this invoice (a Mongo ObjectId in
     # the webhook ingestion case). NOT unique — confirmed required
     # (2026-11-18): duplicate invoices are accepted deliberately, so
@@ -122,6 +127,9 @@ class WorkflowRun(Base):
     current_step_order: Mapped[int | None] = mapped_column(Integer, nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # See Invoice.failure_category's docstring — same classification,
+    # computed from this specific run's failing step.
+    failure_category: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
 
 
 class ToolRun(Base):

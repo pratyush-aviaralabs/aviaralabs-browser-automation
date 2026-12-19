@@ -65,6 +65,9 @@
           <option value="FAILED_DATA_STORAGE">Failed (data storage)</option>
           <option value="FAILED_FILE_STORAGE">Failed (file storage)</option>
         </select>
+        <select id="failure-category-filter" class="sc-select">
+          <option value="">All failure reasons</option>
+        </select>
       </div>
 
       <div class="sc-card sc-table-wrap">
@@ -117,6 +120,7 @@
     // selected" actually submits.
     let SEARCH_TERM = '';
     let STATUS_FILTER = '';
+    let FAILURE_CATEGORY_FILTER = '';
     let SORT_BY = 'invoice_date';
     let SORT_DIR = 'desc';
 
@@ -130,6 +134,7 @@
     const bulkRunResult = document.getElementById('bulk-run-result');
     const searchInput = document.getElementById('search-input');
     const statusFilter = document.getElementById('status-filter');
+    const failureCategoryFilter = document.getElementById('failure-category-filter');
     const sortableHeaders = document.querySelectorAll('th[data-sort-by]');
     let currentPageItems = [];
 
@@ -179,7 +184,10 @@
           <td>${invoice.category}</td>
           <td>$${invoice.grand_total.toFixed(2)}</td>
           <td>${invoice.invoice_date}</td>
-          <td>${statusBadge(invoice.status)}</td>
+          <td>
+            ${statusBadge(invoice.status)}
+            ${invoice.failure_category ? `<div class="text-xs" style="color: hsl(var(--muted-foreground));">${prettyFailureCategory(invoice.failure_category)}</div>` : ''}
+          </td>
           <td class="text-xs">
             <div class="flex items-center gap-2">
               <button type="button" data-no-row-click data-invoice-id="${invoice.id}"
@@ -251,7 +259,35 @@
       });
       if (SEARCH_TERM) params.set('search', SEARCH_TERM);
       if (STATUS_FILTER) params.set('status', STATUS_FILTER);
+      if (FAILURE_CATEGORY_FILTER) params.set('failure_category', FAILURE_CATEGORY_FILTER);
       return params.toString();
+    }
+
+    // "upload.overlay_blocked" -> "Upload: overlay blocked" — readable
+    // without needing a hardcoded label per category, so a brand new
+    // failure shape (classify_failure's own "<Tool>.other" fallback)
+    // still shows up as something sensible instead of needing a code
+    // change just to be filterable.
+    function prettyFailureCategory(category) {
+      const [group, ...rest] = category.split('.');
+      const detail = rest.join('.').replace(/_/g, ' ');
+      const capitalizedGroup = group.charAt(0).toUpperCase() + group.slice(1);
+      return detail ? `${capitalizedGroup}: ${detail}` : capitalizedGroup;
+    }
+
+    async function loadFailureCategoryOptions() {
+      const resp = await authFetch('/invoices/failure-categories');
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const previousValue = failureCategoryFilter.value;
+      failureCategoryFilter.innerHTML = '<option value="">All failure reasons</option>';
+      for (const { category, count } of data.categories) {
+        const option = document.createElement('option');
+        option.value = category;
+        option.textContent = `${prettyFailureCategory(category)} (${count})`;
+        failureCategoryFilter.appendChild(option);
+      }
+      failureCategoryFilter.value = previousValue;
     }
 
     function updateSortIndicators() {
@@ -296,6 +332,11 @@
 
     statusFilter.addEventListener('change', () => {
       STATUS_FILTER = statusFilter.value;
+      loadPage(1);
+    });
+
+    failureCategoryFilter.addEventListener('change', () => {
+      FAILURE_CATEGORY_FILTER = failureCategoryFilter.value;
       loadPage(1);
     });
 
@@ -350,6 +391,7 @@
     nextBtn.addEventListener('click', () => loadPage(currentPage + 1));
 
     updateSortIndicators();
+    loadFailureCategoryOptions();
     loadPage(1);
     lucide.createIcons();
   </script>

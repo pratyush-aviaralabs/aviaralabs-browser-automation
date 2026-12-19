@@ -9,7 +9,7 @@ from sqlalchemy.pool import StaticPool
 
 from dealercenter_agent.db.models import Base, Invoice, Tenant, ToolRun, WorkflowRun
 from dealercenter_agent.ingestion import status as s
-from dealercenter_agent.tools.base import ToolResult, ToolStatus
+from dealercenter_agent.tools.base import StepFailure, ToolResult, ToolStatus
 from dealercenter_agent.workflow import jobs
 
 
@@ -282,6 +282,59 @@ def test_session_lock_already_held_marks_invoice_failed_without_workflow_run(db,
     assert callback_calls == [
         {"status": "failed", "message": "could not start — another DealerCenter session was active"}
     ]
+
+
+def test_failed_run_records_a_failure_category_on_both_invoice_and_workflow_run(db, monkeypatch):
+    invoice_id = _make_invoice(db)
+    monkeypatch.setattr(jobs, "LoginTool", _make_tool_class(_success()))
+    monkeypatch.setattr(
+        jobs,
+        "SearchInvoiceTool",
+        _make_tool_class(error=StepFailure("SearchInvoiceTool", "not found in inventory or deal")),
+    )
+
+    jobs.process_workflow_run(invoice_id)
+
+    with db() as session:
+        invoice = session.get(Invoice, invoice_id)
+        assert invoice.failure_category == "search.not_found"
+        run = session.scalars(select(WorkflowRun).where(WorkflowRun.invoice_id == invoice_id)).one()
+        assert run.failure_category == "search.not_found"
+
+
+def test_a_later_successful_run_clears_a_stale_failure_category(db, monkeypatch):
+    """A re-run of a previously-failed invoice that now succeeds must
+    stop showing up under its old failure-category filter."""
+    invoice_id = _make_invoice(db)
+    monkeypatch.setattr(jobs, "LoginTool", _make_tool_class(_success()))
+    monkeypatch.setattr(
+        jobs,
+        "SearchInvoiceTool",
+        _make_tool_class(error=StepFailure("SearchInvoiceTool", "not found in inventory or deal")),
+    )
+    jobs.process_workflow_run(invoice_id)
+    with db() as session:
+        invoice = session.get(Invoice, invoice_id)
+        assert invoice.failure_category == "search.not_found"
+        invoice.status = s.READY_FOR_PROCESSING
+        session.commit()
+
+    monkeypatch.setattr(jobs, "SearchInvoiceTool", _make_tool_class(_success()))
+    monkeypatch.setattr(jobs, "CostAddTool", _make_tool_class(_success()))
+    monkeypatch.setattr(jobs, "VerifyCostAddTool", _make_tool_class(_success()))
+    monkeypatch.setattr(jobs, "FileUploadTool", _make_tool_class(_success({"uploaded_as": "invoice.pdf"})))
+    monkeypatch.setattr(jobs, "VerifyFileUploadTool", _make_tool_class(_success()))
+
+    jobs.process_workflow_run(invoice_id)
+
+    with db() as session:
+        invoice = session.get(Invoice, invoice_id)
+        assert invoice.status == s.PROCESSED
+        assert invoice.failure_category is None
+        run = session.scalars(
+            select(WorkflowRun).where(WorkflowRun.invoice_id == invoice_id).order_by(WorkflowRun.id.desc())
+        ).first()
+        assert run.failure_category is None
 
 
 def test_unknown_invoice_id_is_a_noop(db):

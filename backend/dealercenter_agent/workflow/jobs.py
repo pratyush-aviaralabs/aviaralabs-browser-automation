@@ -35,6 +35,7 @@ from ..tools.search_invoice_tool import SearchInvoiceTool
 from ..tools.verify_cost_add_tool import VerifyCostAddTool
 from ..tools.verify_file_upload_tool import VerifyFileUploadTool
 from ..web.runner import MAX_SAVE_ATTEMPTS, _load_saved_state
+from .failure_classifier import classify_failure
 
 # Confirmed live (2026-11-18): building a fresh session_factory() per
 # job call forces a cold TCP+TLS reconnect to Supabase every time
@@ -151,6 +152,12 @@ class _RunTracker:
         self.failed = False
         self.needs_validation = False
         self.failure_reason: str | None = None
+        # The failing step's tool_name/reason kept SEPARATELY from the
+        # combined, human-facing failure_reason string above — needed
+        # so classify_failure() gets clean inputs instead of having to
+        # re-parse "ToolName: reason" back apart.
+        self.failure_tool_name: str | None = None
+        self.failure_reason_raw: str | None = None
         self.step_order = 0
 
     def run_step(self, tool_name: str, fn):
@@ -169,6 +176,8 @@ class _RunTracker:
             reason = exc.reason
             if self.failure_reason is None:
                 self.failure_reason = f"{tool_name}: {reason}"
+                self.failure_tool_name = tool_name
+                self.failure_reason_raw = reason
         except HardDeadlineExceeded:
             # Must keep propagating — this step didn't just fail, the
             # WHOLE pipeline's hard deadline fired. Recording it as a
@@ -184,6 +193,8 @@ class _RunTracker:
             reason = f"unexpected error: {exc}"
             if self.failure_reason is None:
                 self.failure_reason = f"{tool_name}: {reason}"
+                self.failure_tool_name = tool_name
+                self.failure_reason_raw = reason
         else:
             reason = result.reason
             if is_verify_step and result.status != ToolStatus.SUCCESS:
@@ -333,6 +344,8 @@ def process_workflow_run(invoice_id: int) -> None:
                 tracker.failed = True
                 if tracker.failure_reason is None:
                     tracker.failure_reason = f"Pipeline: unexpected error: {exc}"
+                    tracker.failure_tool_name = "Pipeline"
+                    tracker.failure_reason_raw = f"unexpected error: {exc}"
                 session.add(
                     ToolRun(
                         invoice_id=invoice.id,
@@ -351,12 +364,22 @@ def process_workflow_run(invoice_id: int) -> None:
             if tracker.failed:
                 invoice.status = s.FAILED
                 workflow_run.status = "failed"
+                category = classify_failure(tracker.failure_tool_name, tracker.failure_reason_raw)
+                invoice.failure_category = category
+                workflow_run.failure_category = category
             elif tracker.needs_validation:
                 invoice.status = s.PROCESSED_BUT_NEED_TO_VALIDATE
                 workflow_run.status = "success"
+                # Clears a stale category from a PREVIOUS failed attempt
+                # of this same invoice — a re-run that now succeeds must
+                # stop showing up under its old failure filter.
+                invoice.failure_category = None
+                workflow_run.failure_category = None
             else:
                 invoice.status = s.PROCESSED
                 workflow_run.status = "success"
+                invoice.failure_category = None
+                workflow_run.failure_category = None
             workflow_run.finished_at = _utcnow()
             session.commit()
 

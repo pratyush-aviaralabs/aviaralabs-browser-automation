@@ -120,6 +120,7 @@ def _invoice_to_dict(invoice: Invoice) -> dict:
         "vin": invoice.vin,
         "stock_number": invoice.stock_number,
         "status": invoice.status,
+        "failure_category": invoice.failure_category,
         "category": (invoice.payload_json or {}).get("category", "Repair"),
         "local_pdf_path": invoice.local_pdf_path,
     }
@@ -234,6 +235,7 @@ async def list_invoices(
     page_size: int = 10,
     search: str | None = None,
     status: str | None = None,
+    failure_category: str | None = None,
     sort_by: str = "invoice_date",
     sort_dir: str = "desc",
     user: User = Depends(current_active_user),
@@ -249,6 +251,9 @@ async def list_invoices(
         if status:
             query = query.where(Invoice.status == status)
             count_query = count_query.where(Invoice.status == status)
+        if failure_category:
+            query = query.where(Invoice.failure_category == failure_category)
+            count_query = count_query.where(Invoice.failure_category == failure_category)
         if search:
             like = f"%{search}%"
             # Search, not filter — this doesn't affect which invoices are
@@ -302,6 +307,22 @@ def invoices_status_by_prefix(prefix: str, user: User = Depends(current_active_u
             )
         )
     return {"total": total, "ready": ready, "failed": failed, "in_flight": total - ready - failed}
+
+
+@app.get("/invoices/failure-categories")
+def invoices_failure_categories(user: User = Depends(current_active_user)):
+    """Distinct failure categories currently present on FAILED invoices,
+    with counts — feeds the Invoices page's "Failure reason" filter
+    dropdown. Registered before /invoices/{invoice_id} — same
+    registration-order reasoning as status-by-prefix above."""
+    with _SESSION_FACTORY() as session:
+        rows = session.execute(
+            select(Invoice.failure_category, func.count())
+            .where(Invoice.failure_category.is_not(None))
+            .group_by(Invoice.failure_category)
+            .order_by(func.count().desc())
+        ).all()
+    return {"categories": [{"category": category, "count": count} for category, count in rows]}
 
 
 @app.get("/queue/status")
@@ -409,12 +430,29 @@ _WORKFLOW_RUN_SORT_COLUMNS = {
 }
 
 
+@app.get("/workflow-runs/failure-categories")
+def workflow_runs_failure_categories(user: User = Depends(current_active_user)):
+    """Same purpose as /invoices/failure-categories, for the Workflow
+    Runs page's own filter dropdown. Registered before
+    /workflow-runs/{run_id} — same registration-order reasoning as
+    status-by-prefix."""
+    with _SESSION_FACTORY() as session:
+        rows = session.execute(
+            select(WorkflowRun.failure_category, func.count())
+            .where(WorkflowRun.failure_category.is_not(None))
+            .group_by(WorkflowRun.failure_category)
+            .order_by(func.count().desc())
+        ).all()
+    return {"categories": [{"category": category, "count": count} for category, count in rows]}
+
+
 @app.get("/workflow-runs")
 async def list_workflow_runs(
     page: int = 1,
     page_size: int = 10,
     search: str | None = None,
     status: str | None = None,
+    failure_category: str | None = None,
     sort_by: str = "started_at",
     sort_dir: str = "desc",
     user: User = Depends(current_active_user),
@@ -430,6 +468,9 @@ async def list_workflow_runs(
         if status:
             query = query.where(WorkflowRun.status == status)
             count_query = count_query.where(WorkflowRun.status == status)
+        if failure_category:
+            query = query.where(WorkflowRun.failure_category == failure_category)
+            count_query = count_query.where(WorkflowRun.failure_category == failure_category)
         if search:
             # WorkflowRun has no invoice_number of its own — resolve
             # matching invoice ids first, same as how the rest of this
@@ -452,6 +493,7 @@ async def list_workflow_runs(
                     "invoice_number": invoice.invoice_number if invoice else None,
                     "workflow_name": workflow.name if workflow else None,
                     "status": run.status,
+                    "failure_category": run.failure_category,
                     "started_at": run.started_at.isoformat() if run.started_at else None,
                     "finished_at": run.finished_at.isoformat() if run.finished_at else None,
                 }
@@ -477,6 +519,7 @@ async def get_workflow_run(run_id: int, user: User = Depends(current_active_user
             "invoice_number": invoice.invoice_number if invoice else None,
             "workflow_name": workflow.name if workflow else None,
             "status": run.status,
+            "failure_category": run.failure_category,
             "started_at": run.started_at.isoformat() if run.started_at else None,
             "finished_at": run.finished_at.isoformat() if run.finished_at else None,
             "steps": [

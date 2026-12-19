@@ -43,6 +43,7 @@ def client(monkeypatch):
                     invoice_date=date(2026, 11, 5),
                     status=s.FAILED,
                     stock_number="22421",
+                    failure_category="search.not_found",
                     callback_url="https://example.com/callback/2/",
                 ),
                 Invoice(
@@ -53,6 +54,16 @@ def client(monkeypatch):
                     invoice_date=date(2026, 11, 10),
                     status=s.PROCESSED,
                     callback_url="https://example.com/callback/3/",
+                ),
+                Invoice(
+                    tenant_id=tenant.id,
+                    invoice_number="INV-1004",
+                    vendor_name="Jensen Tire & Auto",
+                    grand_total=75,
+                    invoice_date=date(2026, 11, 12),
+                    status=s.FAILED,
+                    failure_category="upload.overlay_blocked",
+                    callback_url="https://example.com/callback/4/",
                 ),
             ]
         )
@@ -72,13 +83,13 @@ def test_list_invoices_defaults_to_newest_first(client):
     resp = client.get("/invoices")
     assert resp.status_code == 200
     numbers = [item["invoice_number"] for item in resp.json()["items"]]
-    assert numbers == ["INV-1003", "INV-1002", "INV-1001"]
+    assert numbers == ["INV-1004", "INV-1003", "INV-1002", "INV-1001"]
 
 
 def test_list_invoices_search_matches_vendor_name(client):
     resp = client.get("/invoices", params={"search": "Jensen"})
     numbers = {item["invoice_number"] for item in resp.json()["items"]}
-    assert numbers == {"INV-1001", "INV-1003"}
+    assert numbers == {"INV-1001", "INV-1003", "INV-1004"}
 
 
 def test_list_invoices_search_matches_vin(client):
@@ -102,7 +113,20 @@ def test_list_invoices_search_matches_invoice_number(client):
 def test_list_invoices_filters_by_status(client):
     resp = client.get("/invoices", params={"status": "FAILED"})
     numbers = {item["invoice_number"] for item in resp.json()["items"]}
-    assert numbers == {"INV-1002"}
+    assert numbers == {"INV-1002", "INV-1004"}
+
+
+def test_list_invoices_filters_by_failure_category(client):
+    resp = client.get("/invoices", params={"failure_category": "upload.overlay_blocked"})
+    numbers = {item["invoice_number"] for item in resp.json()["items"]}
+    assert numbers == {"INV-1004"}
+
+
+def test_list_invoices_failure_categories_facet_returns_counts(client):
+    resp = client.get("/invoices/failure-categories")
+    assert resp.status_code == 200
+    categories = {row["category"]: row["count"] for row in resp.json()["categories"]}
+    assert categories == {"search.not_found": 1, "upload.overlay_blocked": 1}
 
 
 def test_list_invoices_search_and_status_combine(client):
@@ -114,7 +138,7 @@ def test_list_invoices_search_and_status_combine(client):
 def test_list_invoices_sorts_by_grand_total_ascending(client):
     resp = client.get("/invoices", params={"sort_by": "grand_total", "sort_dir": "asc"})
     numbers = [item["invoice_number"] for item in resp.json()["items"]]
-    assert numbers == ["INV-1003", "INV-1001", "INV-1002"]
+    assert numbers == ["INV-1003", "INV-1004", "INV-1001", "INV-1002"]
 
 
 def test_list_invoices_sorts_by_vendor_name_descending(client):
@@ -123,11 +147,11 @@ def test_list_invoices_sorts_by_vendor_name_descending(client):
     # endpoint's own secondary sort key).
     resp = client.get("/invoices", params={"sort_by": "vendor_name", "sort_dir": "desc"})
     numbers = [item["invoice_number"] for item in resp.json()["items"]]
-    assert numbers == ["INV-1002", "INV-1003", "INV-1001"]
+    assert numbers == ["INV-1002", "INV-1004", "INV-1003", "INV-1001"]
 
 
 def test_list_invoices_unknown_sort_by_falls_back_to_invoice_date(client):
     resp = client.get("/invoices", params={"sort_by": "not_a_real_column"})
     assert resp.status_code == 200
     numbers = [item["invoice_number"] for item in resp.json()["items"]]
-    assert numbers == ["INV-1003", "INV-1002", "INV-1001"]
+    assert numbers == ["INV-1004", "INV-1003", "INV-1002", "INV-1001"]
