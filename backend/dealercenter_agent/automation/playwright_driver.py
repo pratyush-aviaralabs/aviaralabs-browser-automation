@@ -95,6 +95,9 @@ class PlaywrightDriver(BrowserDriver):
         locator.press("Control+A")
         locator.press_sequentially(text)
 
+    def press(self, selector: str, key: str) -> None:
+        self._locator(selector).first.press(key)
+
     def click(self, selector: str) -> None:
         self._locator(selector).first.click()
 

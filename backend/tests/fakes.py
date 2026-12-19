@@ -29,6 +29,9 @@ class FakeBrowserDriver(BrowserDriver):
         self.on_find_all_values: Callable[[str], list[str]] | None = None
         self.on_click: Callable[[str], None] | None = None
         self.on_wait_hidden: Callable[[str, int], bool] | None = None
+        self.on_type_text: Callable[[str, str], None] | None = None
+        self.on_press: Callable[[str, str], None] | None = None
+        self.key_presses: list[tuple[str, str]] = []
         self.frame_selectors: list[str] = []
         self.wait_hidden_calls: list[str] = []
 
@@ -55,6 +58,13 @@ class FakeBrowserDriver(BrowserDriver):
 
     def type_text(self, selector: str, text: str) -> None:
         self.typed[selector] = text
+        if self.on_type_text:
+            self.on_type_text(selector, text)
+
+    def press(self, selector: str, key: str) -> None:
+        self.key_presses.append((selector, key))
+        if self.on_press:
+            self.on_press(selector, key)
 
     def click(self, selector: str) -> None:
         self.clicks.append(selector)

@@ -180,6 +180,10 @@ EXISTING_MEMO_SELECTOR = "input[formcontrolname='memo']"
 
 MAX_ADD_NEW_ATTEMPTS = 3
 MAX_DATE_FILL_ATTEMPTS = 3
+# Valid in every month (incl. February) and every year — safe as a
+# decoy day to type before decrementing to a real single-digit day via
+# ArrowDown, per _type_date_avoiding_mask_bug.
+DATE_MASK_SAFE_DECOY_DAY = 15
 # Module-level, not a default arg, so tests can monkeypatch it to 0.
 SAVE_SETTLE_DELAY_SECONDS = 1.5
 
@@ -537,18 +541,16 @@ class CostAddTool(Tool):
 
     def _fill_date_with_retry(self, driver: BrowserDriver, invoice_date: date) -> None:
         """Confirmed live (2026-12-19), invoice 0397-111332: this Kendo
-        masked Date Added input can silently corrupt a typed date — the
-        month segment reverts to its "mm" placeholder, leaving an
-        invalid date DealerCenter then refuses to Save, surfacing two
-        minutes later as the generic, misattributed "dialog did not
-        close ... Vendor left unset" failure. Verify the field actually
-        shows the intended date and retry with a fresh type attempt
-        rather than trusting type_text() blindly. Unlike Vendor, Date is
-        a required field — never silently proceed with a bad one."""
+        masked Date Added input can silently corrupt a typed date,
+        leaving an invalid date DealerCenter then refuses to Save,
+        surfacing two minutes later as a generic, misattributed
+        "dialog did not close ... Vendor left unset" failure. Verify
+        the field actually shows the intended date and retry rather
+        than trusting a single fill attempt. Unlike Vendor, Date is a
+        required field — never silently proceed with a bad one."""
         expected = invoice_date.strftime("%m/%d/%Y")
-        digits = invoice_date.strftime("%m%d%Y")
         for _ in range(MAX_DATE_FILL_ATTEMPTS):
-            driver.type_text(NEW_ROW_DATE_SELECTOR, digits)
+            self._type_date_avoiding_mask_bug(driver, invoice_date)
             values = driver.find_all_values(NEW_ROW_DATE_SELECTOR)
             if values and values[-1] == expected:
                 return
@@ -557,6 +559,29 @@ class CostAddTool(Tool):
             f"Date Added field shows {values!r}, expected {expected!r} after "
             f"{MAX_DATE_FILL_ATTEMPTS} attempts — the date mask corrupted the input",
         )
+
+    def _type_date_avoiding_mask_bug(self, driver: BrowserDriver, invoice_date: date) -> None:
+        """Isolated live (2026-12-19), invoice 0397-111332: typing a
+        date whose DAY starts with a literal '0' keystroke (any day
+        01-09) corrupts this field to placeholders — confirmed on
+        fresh rows, independent of month/year/typing speed. A day of
+        10 or more never triggers it, so only single-digit days need
+        the workaround: type a full date using a safe decoy day (one
+        that's valid in every month, so no month-specific edge case),
+        then navigate into the day segment (Home -> ArrowRight) and
+        press ArrowDown enough times to decrement it down to the real
+        day — this never sends a literal '0' keystroke. Confirmed live
+        across 5 cases including this exact invoice date."""
+        if invoice_date.day >= 10:
+            driver.type_text(NEW_ROW_DATE_SELECTOR, invoice_date.strftime("%m%d%Y"))
+            return
+
+        decoy_date = invoice_date.replace(day=DATE_MASK_SAFE_DECOY_DAY)
+        driver.type_text(NEW_ROW_DATE_SELECTOR, decoy_date.strftime("%m%d%Y"))
+        driver.press(NEW_ROW_DATE_SELECTOR, "Home")
+        driver.press(NEW_ROW_DATE_SELECTOR, "ArrowRight")
+        for _ in range(DATE_MASK_SAFE_DECOY_DAY - invoice_date.day):
+            driver.press(NEW_ROW_DATE_SELECTOR, "ArrowDown")
 
     def _search_vendor_candidates(self, driver: BrowserDriver, query: str) -> list[str]:
         # type_text, not fill — confirmed live (2026-11-18) that fill()

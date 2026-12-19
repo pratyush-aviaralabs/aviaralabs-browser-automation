@@ -53,6 +53,19 @@ class BrowserDriver(ABC):
         ...
 
     @abstractmethod
+    def press(self, selector: str, key: str) -> None:
+        """Focus selector (without altering its content) and press a
+        single named key (e.g. "Home", "ArrowRight", "ArrowDown") — for
+        keyboard-only interactions on a masked input's segments that
+        must never send a literal character keystroke. Confirmed
+        required (2026-12-19): this Cost Adds date input corrupts
+        itself whenever a literal '0' keystroke lands as the day
+        segment's first character (any day 01-09) — typing a decoy day
+        then decrementing it via ArrowDown, with no '0' ever typed,
+        reliably avoids that."""
+        ...
+
+    @abstractmethod
     def click(self, selector: str) -> None: ...
 
     @abstractmethod

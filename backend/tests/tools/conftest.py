@@ -550,19 +550,47 @@ def fake_driver_vin_collision_two_real_vehicles() -> FakeBrowserDriver:
     return driver
 
 
-def _default_date_field_values(driver: FakeBrowserDriver, selector: str) -> list[str] | None:
-    """Shared default for on_find_all_values across CostAddTool
-    fixtures: the date mask behaves correctly, echoing back whatever
-    digits were last typed, reformatted. Returns None for any other
-    selector so the caller falls back to its own lookup. Tests about
-    the mask corrupting input override on_find_all_values themselves
-    (see fake_driver_cost_add_date_mask_*)."""
-    if selector != NEW_ROW_DATE_SELECTOR:
-        return None
-    digits = driver.typed.get(NEW_ROW_DATE_SELECTOR, "")
-    if len(digits) == 8:
-        return [f"{digits[0:2]}/{digits[2:4]}/{digits[4:8]}"]
-    return []
+def _install_working_date_field(driver: FakeBrowserDriver) -> callable:
+    """Wires a CORRECTLY functioning simulated date mask for
+    NEW_ROW_DATE_SELECTOR onto driver — shared by CostAddTool fixtures
+    that aren't specifically testing the mask bug. Honors direct
+    type_text() for two-digit days and the decoy-day +
+    Home/ArrowRight/ArrowDown decrement sequence
+    _type_date_avoiding_mask_bug uses for single-digit days, so these
+    fixtures behave correctly regardless of which path CostAddTool
+    takes. Returns a values(selector) lookup the caller's own
+    on_find_all_values should consult first, falling back to its own
+    lookup when it returns None (not this selector). Tests about the
+    mask corrupting input override on_type_text/on_press/
+    on_find_all_values themselves (see fake_driver_cost_add_date_mask_bug)."""
+    state = {"month": None, "day": None, "year": None, "segment": None}
+
+    def on_type_text(selector: str, text: str) -> None:
+        if selector != NEW_ROW_DATE_SELECTOR or len(text) != 8:
+            return
+        state["month"], state["day"], state["year"] = int(text[0:2]), int(text[2:4]), int(text[4:8])
+        state["segment"] = None
+
+    def on_press(selector: str, key: str) -> None:
+        if selector != NEW_ROW_DATE_SELECTOR:
+            return
+        if key == "Home":
+            state["segment"] = "month"
+        elif key == "ArrowRight" and state["segment"] == "month":
+            state["segment"] = "day"
+        elif key == "ArrowDown" and state["segment"] == "day" and state["day"] is not None:
+            state["day"] -= 1
+
+    def values(selector: str) -> list[str] | None:
+        if selector != NEW_ROW_DATE_SELECTOR:
+            return None
+        if state["month"] is None:
+            return []
+        return [f"{state['month']:02d}/{state['day']:02d}/{state['year']:04d}"]
+
+    driver.on_type_text = on_type_text
+    driver.on_press = on_press
+    return values
 
 
 def _vendor_dialog_driver(results_by_query) -> FakeBrowserDriver:
@@ -613,8 +641,10 @@ def _vendor_dialog_driver(results_by_query) -> FakeBrowserDriver:
             return not state["selected"]
         return True
 
+    date_values = _install_working_date_field(driver)
+
     def on_find_all_values(selector: str) -> list[str]:
-        default = _default_date_field_values(driver, selector)
+        default = date_values(selector)
         return default if default is not None else driver.find_all_values_results.get(selector, [])
 
     driver.on_find_all_text = on_find_all_text
@@ -649,8 +679,10 @@ def fake_driver_cost_add_duplicate_memo() -> FakeBrowserDriver:
     def on_find_all_text(selector: str) -> list[str]:
         return ["row"] * state["rows"] if selector == ROW_SELECTOR else []
 
+    date_values = _install_working_date_field(driver)
+
     def on_find_all_values(selector: str) -> list[str]:
-        default = _default_date_field_values(driver, selector)
+        default = date_values(selector)
         return default if default is not None else driver.find_all_values_results.get(selector, [])
 
     driver.on_click = on_click
@@ -706,41 +738,60 @@ def fake_driver_cost_add_vendor_recorded_under_a_shorter_name() -> FakeBrowserDr
     return _vendor_dialog_driver(results_by_query)
 
 
-@pytest.fixture
-def fake_driver_cost_add_date_mask_recovers_on_retry() -> FakeBrowserDriver:
-    """Confirmed live (2026-12-19), invoice 0397-111332: DealerCenter's
-    masked Date Added input can corrupt a typed date (e.g. typing
-    "12012026" lands as "mm/01/2026" — the month segment reverts to its
-    placeholder). Here the first type attempt is corrupted; a second,
-    fresh attempt lands correctly."""
+def _date_mask_bug_driver() -> FakeBrowserDriver:
+    """Models the REAL masked Date Added input's confirmed bug
+    (isolated live, 2026-12-19, invoice 0397-111332): typing a date
+    whose DAY starts with a literal '0' keystroke (any day 01-09) via
+    type_text() corrupts the whole field to placeholders, regardless of
+    month/year/retry count. Segment-based keyboard navigation
+    (Home/ArrowRight to reach the day segment, then ArrowDown to
+    decrement it) works correctly and never sends a literal '0'
+    keystroke — confirmed live across 5 cases including the exact
+    invoice date. This fake models that full mechanism, not just a
+    canned pass/fail sequence, so the test exercises the real
+    workaround logic."""
     driver = _vendor_dialog_driver(["JENSEN TIRE & AUTO"])
     driver.find_all_values_results[EXISTING_MEMO_SELECTOR] = ["00294", "", ""]
-    driver.date_read_count = 0
+    state = {"month": None, "day": None, "year": None, "segment": None, "corrupted": False}
+
+    def on_type_text(selector: str, text: str) -> None:
+        if selector != NEW_ROW_DATE_SELECTOR:
+            return
+        month, day, year = int(text[0:2]), int(text[2:4]), int(text[4:8])
+        if day < 10:
+            state["corrupted"] = True
+            state["month"] = state["day"] = state["year"] = None
+        else:
+            state["corrupted"] = False
+            state["month"], state["day"], state["year"] = month, day, year
+        state["segment"] = None
+
+    def on_press(selector: str, key: str) -> None:
+        if selector != NEW_ROW_DATE_SELECTOR or state["corrupted"]:
+            return
+        if key == "Home":
+            state["segment"] = "month"
+        elif key == "ArrowRight" and state["segment"] == "month":
+            state["segment"] = "day"
+        elif key == "ArrowDown" and state["segment"] == "day" and state["day"] is not None:
+            state["day"] -= 1
 
     def on_find_all_values(selector: str) -> list[str]:
-        if selector == NEW_ROW_DATE_SELECTOR:
-            driver.date_read_count += 1
-            return ["mm/01/2026"] if driver.date_read_count < 2 else ["12/01/2026"]
-        return driver.find_all_values_results.get(selector, [])
+        if selector != NEW_ROW_DATE_SELECTOR:
+            return driver.find_all_values_results.get(selector, [])
+        if state["corrupted"] or state["month"] is None:
+            return ["mm/dd/yyyy"]
+        return [f"{state['month']:02d}/{state['day']:02d}/{state['year']:04d}"]
 
+    driver.on_type_text = on_type_text
+    driver.on_press = on_press
     driver.on_find_all_values = on_find_all_values
     return driver
 
 
 @pytest.fixture
-def fake_driver_cost_add_date_mask_never_recovers() -> FakeBrowserDriver:
-    """Same corruption as above, but it never settles — every retry
-    comes back wrong, same as a few observed live cases."""
-    driver = _vendor_dialog_driver(["JENSEN TIRE & AUTO"])
-    driver.find_all_values_results[EXISTING_MEMO_SELECTOR] = ["00294", "", ""]
-
-    def on_find_all_values(selector: str) -> list[str]:
-        if selector == NEW_ROW_DATE_SELECTOR:
-            return ["mm/01/2026"]
-        return driver.find_all_values_results.get(selector, [])
-
-    driver.on_find_all_values = on_find_all_values
-    return driver
+def fake_driver_cost_add_date_mask_bug() -> FakeBrowserDriver:
+    return _date_mask_bug_driver()
 
 
 @pytest.fixture
