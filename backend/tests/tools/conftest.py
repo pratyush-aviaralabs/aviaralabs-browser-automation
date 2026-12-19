@@ -662,6 +662,25 @@ def fake_driver_cost_add_vendor_fallback_to_first_word() -> FakeBrowserDriver:
 
 
 @pytest.fixture
+def fake_driver_cost_add_vendor_recorded_under_a_shorter_name() -> FakeBrowserDriver:
+    """Confirmed live (2026-12-19), invoice 0397-111332: DealerCenter's
+    own vendor record can be SHORTER than the invoice's vendor_name
+    (here, "O'REILLY" vs the invoice's "O'REILLY AUTO PARTS") — not
+    just a different full-name match found via prefix search (that's
+    fake_driver_cost_add_vendor_fallback_to_first_word). The full-name
+    query finds nothing; the first-word fallback query returns exactly
+    one candidate that is an exact match for the fallback word itself,
+    but can never equal the original multi-word vendor_name."""
+
+    def results_by_query(query: str) -> list[str]:
+        if query == "O'REILLY AUTO PARTS":
+            return []
+        return ["O'REILLY"]
+
+    return _vendor_dialog_driver(results_by_query)
+
+
+@pytest.fixture
 def fake_driver_cost_add_modal_never_opens() -> FakeBrowserDriver:
     driver = FakeBrowserDriver()
     driver.on_wait_visible = lambda sel, t: False

@@ -140,6 +140,30 @@ def test_cost_add_falls_back_to_first_word_when_full_name_search_finds_nothing(
     assert driver.typed[VENDOR_SEARCH_INPUT_SELECTOR] == "Jensen"
 
 
+def test_cost_add_accepts_a_vendor_recorded_under_a_shorter_name_via_fallback(
+    fake_driver_cost_add_vendor_recorded_under_a_shorter_name,
+):
+    # Confirmed live (2026-12-19), invoice 0397-111332: DealerCenter's
+    # vendor record for "O'REILLY AUTO PARTS" is just "O'REILLY" — the
+    # full-name search finds nothing, and the first-word fallback finds
+    # exactly one candidate that exactly matches the fallback word
+    # itself. That candidate was being rejected because it doesn't
+    # equal the ORIGINAL full vendor_name, even though it's the only,
+    # exact result for the narrower search that found it.
+    driver = fake_driver_cost_add_vendor_recorded_under_a_shorter_name
+    result = CostAddTool().run(
+        driver,
+        category="Repair",
+        cost=Decimal("168.10"),
+        invoice_date=date(2026, 12, 1),
+        vendor_name="O'REILLY AUTO PARTS",
+        memo="0397-111332",
+    )
+
+    assert result.status == ToolStatus.SUCCESS
+    assert "warnings" not in result.data
+
+
 def test_cost_add_rejects_unknown_category(fake_driver_cost_add_vendor_found):
     with pytest.raises(StepFailure) as exc:
         CostAddTool().run(

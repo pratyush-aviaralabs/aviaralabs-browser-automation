@@ -488,8 +488,20 @@ class CostAddTool(Tool):
             results = self._search_vendor_candidates(driver, vendor_name)
             match = _find_exact_match(results, vendor_name)
             if not match and vendor_name.split()[0] != vendor_name:
-                results = self._search_vendor_candidates(driver, vendor_name.split()[0])
+                first_word = vendor_name.split()[0]
+                results = self._search_vendor_candidates(driver, first_word)
                 match = _find_exact_match(results, vendor_name)
+                if not match and len(results) == 1:
+                    # Confirmed live (2026-12-19), invoice 0397-111332:
+                    # DealerCenter's own vendor record can be SHORTER
+                    # than the invoice's vendor_name (e.g. "O'REILLY"
+                    # vs "O'REILLY AUTO PARTS") — it will never equal
+                    # the full original name. But this is still not a
+                    # guess: the fallback search already narrowed to
+                    # this one word, and this is the single, EXACT
+                    # match for that narrower search, not a close/
+                    # fuzzy pick among several candidates.
+                    match = _find_exact_match(results, first_word)
 
             if not match:
                 self._close_vendor_dialog(driver)
