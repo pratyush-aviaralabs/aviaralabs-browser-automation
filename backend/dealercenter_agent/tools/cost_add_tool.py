@@ -418,6 +418,23 @@ class CostAddTool(Tool):
             driver.force_click(COST_ADDS_CLOSE_SELECTOR)
             if driver.wait_visible(SAVE_CONFIRMATION_YES_SELECTOR, timeout_ms=5000):
                 driver.force_click(SAVE_CONFIRMATION_YES_SELECTOR)
+        # Confirmed required (2026-12-19): the close-and-confirm sequence
+        # above was previously trusted blindly — this tool reported
+        # SUCCESS even when the dialog never actually closed (root cause
+        # confirmed in 84% of cases: a required field, most often
+        # Vendor, left DealerCenter unable to validate the save),
+        # leaving FileUploadTool to discover the fallout two minutes
+        # later as a misattributed "lingering overlay" failure.
+        # wait_hidden on a selector matching zero elements resolves
+        # near-instantly (see LINGERING_OVERLAY_SELECTOR's comment in
+        # file_upload_tool.py for the same Playwright behavior), so this
+        # costs nothing extra on the normal, already-closed path.
+        if not driver.wait_hidden(MODAL_OPEN_SELECTOR, timeout_ms=10000):
+            raise StepFailure(
+                self.name,
+                "Cost Adds dialog did not close after Save — likely blocked by a "
+                "required field DealerCenter wouldn't accept (e.g. Vendor left unset)",
+            )
         return ToolResult(status=ToolStatus.SUCCESS, data=data)
 
     def _click_add_new_and_verify(self, driver: BrowserDriver) -> None:
@@ -518,9 +535,22 @@ class CostAddTool(Tool):
         Adds dialog (it also has role="dialog"), and would close the
         whole thing instead of just this nested popup. Target the LAST
         (innermost/topmost) dialog's own Close button instead. Best
-        effort — swallow failures here, we're already on a failure path
-        and must not let a close-button miss mask the real warning."""
+        effort on the close click itself — swallow failures there, we're
+        already on a failure path and must not let a close-button miss
+        mask the real warning.
+
+        Confirmed required (2026-12-19), reproduced live for invoices
+        843/849: 84% of production's FileUploadTool "lingering overlay"
+        failures turned out to share this exact shape — every call site
+        through here (no exact match, search box never opened, a
+        selection that silently didn't register, an unexpected
+        exception) used to close WITHOUT waiting for the backdrop to
+        actually clear, unlike the real-match success path a few lines
+        up, which already does. force_click, not click, for the same
+        Kendo re-render-timing reason COST_ADDS_CLOSE_SELECTOR needs
+        it elsewhere in this file."""
         try:
-            driver.click(VENDOR_DIALOG_CLOSE_SELECTOR)
+            driver.force_click(VENDOR_DIALOG_CLOSE_SELECTOR)
         except Exception:
             pass
+        driver.wait_hidden(VENDOR_DIALOG_OVERLAY_SELECTOR, timeout_ms=15000)

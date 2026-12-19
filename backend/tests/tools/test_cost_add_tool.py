@@ -14,6 +14,8 @@ from dealercenter_agent.tools.cost_add_tool import (
     NEW_ROW_CATEGORY_SELECTOR,
     NEW_ROW_MEMO_SELECTOR,
     SAVE_CONFIRMATION_YES_SELECTOR,
+    VENDOR_DIALOG_CLOSE_SELECTOR,
+    VENDOR_DIALOG_OVERLAY_SELECTOR,
     CostAddTool,
 )
 
@@ -169,6 +171,55 @@ def test_cost_add_skips_vendor_without_inventing_one_on_no_match(fake_driver_cos
     assert driver.typed[NEW_ROW_MEMO_SELECTOR] == "X"
     assert COST_ADDS_CLOSE_SELECTOR in driver.clicks
     assert SAVE_CONFIRMATION_YES_SELECTOR in driver.clicks
+
+
+def test_cost_add_waits_for_the_vendor_popup_overlay_to_clear_even_on_no_match(
+    fake_driver_cost_add_no_vendor_match,
+):
+    """Confirmed required (2026-12-19), reproduced live for invoices
+    843/849: 84% of production's FileUploadTool "lingering overlay"
+    failures turned out to share this exact shape — CostAddTool's own
+    close_vendor_dialog() only waited for the vendor popup's backdrop
+    to actually clear on the SUCCESS path (a vendor was selected), not
+    on the no-exact-match path. The leftover overlay then silently
+    blocked everything downstream, discovered two minutes later by a
+    different tool with a misattributed error. The wait must happen
+    here too, not just when a vendor is actually found."""
+    driver = fake_driver_cost_add_no_vendor_match
+    result = CostAddTool().run(
+        driver,
+        category="Repair",
+        cost=Decimal("10"),
+        invoice_date=date(2026, 1, 1),
+        vendor_name="TotallyUnknownVendorXYZ",
+        memo="X",
+    )
+    assert result.status == ToolStatus.SUCCESS
+    assert VENDOR_DIALOG_CLOSE_SELECTOR in driver.clicks
+    assert VENDOR_DIALOG_OVERLAY_SELECTOR in driver.wait_hidden_calls
+
+
+def test_cost_add_fails_clearly_when_the_dialog_never_actually_closes(fake_driver_cost_add_vendor_found):
+    """Confirmed required (2026-12-19): the close-and-confirm sequence
+    was previously trusted blindly — CostAddTool reported SUCCESS even
+    when the Cost Adds dialog never actually closed, leaving
+    FileUploadTool to discover the fallout two minutes later as an
+    unrelated-looking "lingering overlay" failure. Must verify the
+    dialog is really gone and fail HERE, correctly attributed, instead
+    of silently downstream."""
+    driver = fake_driver_cost_add_vendor_found
+    driver.on_wait_hidden = lambda sel, t: sel != MODAL_OPEN_SELECTOR
+
+    with pytest.raises(StepFailure) as exc:
+        CostAddTool().run(
+            driver,
+            category="Repair",
+            cost=Decimal("270.00"),
+            invoice_date=date(2026, 11, 6),
+            vendor_name="Jensen Tire & Auto",
+            memo="276289",
+        )
+    assert "did not close" in exc.value.reason
 
 
 def test_cost_add_skips_vendor_when_no_candidate_is_an_exact_match(fake_driver_cost_add_ambiguous_vendor):
