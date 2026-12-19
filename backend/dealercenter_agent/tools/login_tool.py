@@ -1,3 +1,4 @@
+import time
 from typing import Callable
 
 from ..automation.base import BrowserDriver
@@ -54,6 +55,7 @@ class LoginTool(Tool):
         driver.fill(USERNAME_SELECTOR, username)
         driver.fill(PASSWORD_SELECTOR, password)
         driver.click_submit_near(PASSWORD_SELECTOR)
+        self._note_mfa_requested_at(mfa_code_provider)
 
         if self._looks_like_mfa(driver):
             self._handle_mfa(driver, mfa_code_provider)
@@ -94,6 +96,20 @@ class LoginTool(Tool):
         # selector must not cost a real login — this part of the
         # original fix still holds).
         return AUTH_HOST not in driver.current_url()
+
+    def _note_mfa_requested_at(self, mfa_code_provider: Callable[[], str]) -> None:
+        """Confirmed root cause (2026-12-19) of the Gmail MFA provider's
+        ~50% TimeoutError rate: DealerCenter can send the MFA email as
+        soon as the challenge screen renders — right after this
+        submit — not when the provider is actually called later, after
+        waiting for the MFA field and checking SMS-vs-email (several
+        seconds of variable Playwright overhead). Noting the request
+        time here, the earliest point the email could exist, closes
+        that race. Checked defensively — not every mfa_code_provider
+        (e.g. a plain manual-entry callable) implements this."""
+        note = getattr(mfa_code_provider, "note_mfa_requested_at", None)
+        if note is not None:
+            note(int(time.time() * 1000))
 
     def _looks_like_mfa(self, driver: BrowserDriver, timeout_ms: int = 10000) -> bool:
         # Same fix: wait for the MFA field to actually appear (or not)

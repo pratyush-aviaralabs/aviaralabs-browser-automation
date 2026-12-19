@@ -101,6 +101,11 @@ class GmailThenManualMfaProvider:
         self._gmail = GmailMfaCodeProvider(emit=emit)
         self._manual = manual_waiter
 
+    def note_mfa_requested_at(self, timestamp_ms: int) -> None:
+        note = getattr(self._gmail, "note_mfa_requested_at", None)
+        if note is not None:
+            note(timestamp_ms)
+
     def __call__(self) -> str:
         self._emit({"type": "mfa_checking_gmail"})
         try:

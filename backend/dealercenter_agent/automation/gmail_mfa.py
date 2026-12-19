@@ -136,9 +136,26 @@ class GmailMfaCodeProvider:
         self._poll_timeout_seconds = poll_timeout_seconds
         self._poll_interval_seconds = poll_interval_seconds
         self._consumed_ids: set[str] = set()
+        self._mfa_requested_at_ms: int | None = None
+
+    def note_mfa_requested_at(self, timestamp_ms: int) -> None:
+        """Lets the caller (LoginTool) record when the MFA challenge
+        screen actually rendered — i.e. when DealerCenter sent the
+        email — instead of this method defaulting to the wall-clock
+        time __call__ happens to run at. Confirmed required (2026-12-19):
+        the Playwright automation between the challenge rendering and
+        __call__ actually running (waiting for the MFA field, detecting
+        SMS vs email) has enough variable overhead to routinely exceed
+        CLOCK_SKEW_TOLERANCE_MS, so an already-delivered email was being
+        wrongly rejected as stale about half the time. Consumed once,
+        by the next __call__, so a later attempt that forgets to note a
+        fresh time falls back to real wall-clock time rather than an
+        increasingly stale leftover."""
+        self._mfa_requested_at_ms = timestamp_ms
 
     def __call__(self) -> str:
-        call_start_ms = int(time.time() * 1000)
+        call_start_ms = self._mfa_requested_at_ms if self._mfa_requested_at_ms is not None else int(time.time() * 1000)
+        self._mfa_requested_at_ms = None
 
         with self._session_factory() as session:
             row = session.query(GmailMfaConnection).first()

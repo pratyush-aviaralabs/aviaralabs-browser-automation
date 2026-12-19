@@ -120,6 +120,37 @@ def test_login_falls_back_to_sms_when_no_method_switch_offered(
     assert driver.filled[MFA_CODE_SELECTOR] == "123456"
 
 
+def test_login_notes_mfa_request_time_right_after_submitting_credentials(fake_driver_requires_mfa):
+    """Confirmed root cause (2026-12-19) of the Gmail MFA provider's
+    ~50% TimeoutError rate: DealerCenter sends the MFA email as soon as
+    the challenge screen renders, but the provider only noted a
+    reference time once it was actually called — after waiting for the
+    MFA field and checking SMS-vs-email, which can take several
+    seconds, long enough for an already-delivered email to look stale.
+    Noting the request time immediately after submitting credentials
+    (the earliest point DealerCenter could have sent the email) closes
+    that race, via any mfa_code_provider that implements
+    note_mfa_requested_at (checked defensively — plain callables, like
+    most of this file's fixtures, don't need it)."""
+    calls = []
+
+    class RecordingProvider:
+        def note_mfa_requested_at(self, timestamp_ms):
+            calls.append(timestamp_ms)
+
+        def __call__(self):
+            return "123456"
+
+    LoginTool().run(
+        fake_driver_requires_mfa,
+        username="u",
+        password="p",
+        mfa_code_provider=RecordingProvider(),
+    )
+
+    assert len(calls) == 1
+
+
 def test_login_raises_step_failure_on_malformed_mfa_code(fake_driver_requires_mfa):
     with pytest.raises(StepFailure) as exc:
         LoginTool().run(

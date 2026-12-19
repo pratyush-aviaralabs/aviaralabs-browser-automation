@@ -311,6 +311,33 @@ def test_clears_needs_reconnect_on_a_successful_refresh(db_session_factory, monk
         assert row.needs_reconnect is False
 
 
+def test_uses_a_noted_request_time_instead_of_call_time_for_staleness_check(db_session_factory, monkeypatch):
+    """Confirmed root cause (2026-12-19) of the ~50% "no matching email
+    found" failure rate: DealerCenter sends the MFA email as soon as the
+    challenge screen renders, not when this provider's __call__ happens
+    to run — and the Playwright automation in between (waiting for the
+    MFA field, detecting SMS vs email) has enough variable overhead to
+    routinely exceed CLOCK_SKEW_TOLERANCE_MS, so call_start_ms-based
+    staleness wrongly rejected an email that had, in reality, already
+    arrived for THIS attempt. note_mfa_requested_at() lets the caller
+    (LoginTool) supply the real request-time reference instead."""
+    _seed_connection(db_session_factory)
+    requested_at_ms = int(time.time() * 1000) - 6000  # challenge screen rendered ~6s before __call__ runs
+
+    def fake_get(url, **k):
+        if url.endswith("/messages"):
+            return _FakeResponse({"messages": [{"id": "m1"}]})
+        headers_only = k.get("params", {}).get("format") == "metadata"
+        return _message_fixture(url, headers_only, code="255576", internal_date_ms=requested_at_ms)
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    provider = GmailMfaCodeProvider(emit=lambda p: None, session_factory=db_session_factory,
+                                     poll_timeout_seconds=0.2, poll_interval_seconds=0.05)
+    provider.note_mfa_requested_at(requested_at_ms)
+
+    assert provider() == "255576"
+
+
 def test_tolerates_small_clock_skew_between_this_host_and_gmails_server(db_session_factory, monkeypatch):
     """Confirmed via code review: internalDate is stamped by Google's
     server, call_start_ms by this host's local clock — a host running

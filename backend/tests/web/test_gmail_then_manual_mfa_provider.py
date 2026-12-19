@@ -49,3 +49,26 @@ def test_returns_gmail_code_directly_when_it_succeeds(monkeypatch):
     provider = runner.GmailThenManualMfaProvider(emit=lambda p: None, manual_waiter=manual)
 
     assert provider() == "111222"
+
+
+def test_forwards_note_mfa_requested_at_to_the_wrapped_gmail_provider(monkeypatch):
+    """LoginTool calls note_mfa_requested_at() on whatever mfa_code_provider
+    it was given, right after submitting credentials — this wrapper must
+    pass that through to the real GmailMfaCodeProvider underneath, or the
+    staleness-race fix never actually applies to live runs."""
+    calls = []
+
+    class FakeGmailProvider:
+        def note_mfa_requested_at(self, timestamp_ms):
+            calls.append(timestamp_ms)
+
+        def __call__(self):
+            return "123456"
+
+    monkeypatch.setattr(runner, "GmailMfaCodeProvider", lambda emit, **k: FakeGmailProvider())
+    manual = MfaWaiter(emit=lambda p: None)
+    provider = runner.GmailThenManualMfaProvider(emit=lambda p: None, manual_waiter=manual)
+
+    provider.note_mfa_requested_at(1234)
+
+    assert calls == [1234]
