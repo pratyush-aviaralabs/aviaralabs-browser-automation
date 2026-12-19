@@ -275,3 +275,46 @@ def test_search_raises_when_no_search_key_given(fake_driver_no_matches):
     with pytest.raises(StepFailure) as exc:
         SearchInvoiceTool().run(fake_driver_no_matches, vin=None, stock_number=None)
     assert exc.value.reason == "not found in inventory or deal"
+
+
+def test_search_ignores_an_unrelated_row_matched_only_by_a_vin_substring(
+    fake_driver_stock_search_also_matches_unrelated_vin_substring,
+):
+    """Confirmed required (2026-12-19), reproduced live for invoice 591:
+    DealerCenter's own search is a broad substring match across fields —
+    searching stock number "22494" also surfaced an unrelated vehicle
+    (and its Deal) whose VIN tail merely starts with the same digits.
+    Only the row whose OWN Stock # genuinely equals the query should
+    count — the unrelated row must never make this look ambiguous."""
+    driver = fake_driver_stock_search_also_matches_unrelated_vin_substring
+    result = SearchInvoiceTool().run(driver, vin=None, stock_number="22494")
+    assert result.status == ToolStatus.SUCCESS
+    assert result.data["match_type"] == "inventory"
+    assert "Stock #: 22494" in result.data["row_text"]
+
+
+def test_search_resolves_a_genuine_vin_collision_using_the_invoices_own_stock_number(
+    fake_driver_vin_collision_two_real_vehicles,
+):
+    """Confirmed required (2026-12-19), reproduced live for invoice 616:
+    two real, different vehicles can share the exact same last-6 VIN —
+    a genuine collision, not a bug. When the invoice also carries its
+    own stock_number, use it to pick the one row that's actually THIS
+    vehicle instead of giving up as ambiguous."""
+    driver = fake_driver_vin_collision_two_real_vehicles
+    result = SearchInvoiceTool().run(driver, vin="1FT8W2BT7F80907", stock_number="22553")
+    assert result.status == ToolStatus.SUCCESS
+    assert result.data["match_type"] == "inventory"
+    assert "Stock #: 22553" in result.data["row_text"]
+
+
+def test_search_still_reports_ambiguous_vin_collision_with_no_stock_number_to_disambiguate(
+    fake_driver_vin_collision_two_real_vehicles,
+):
+    """Same real VIN collision as above, but with no stock_number on
+    the invoice to break the tie — this must stay a genuine, honest
+    ambiguous-match failure, not silently guess."""
+    driver = fake_driver_vin_collision_two_real_vehicles
+    with pytest.raises(StepFailure) as exc:
+        SearchInvoiceTool().run(driver, vin="1FT8W2BT7F80907", stock_number=None)
+    assert "ambiguous match" in exc.value.reason

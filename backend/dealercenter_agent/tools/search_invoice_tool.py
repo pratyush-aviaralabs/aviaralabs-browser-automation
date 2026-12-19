@@ -1,4 +1,5 @@
 import re
+import string
 import time
 
 from ..automation.base import BrowserDriver
@@ -127,8 +128,58 @@ def _is_prequal_row(text: str) -> bool:
 
 
 def _deal_vin(text: str) -> str | None:
+    """Despite the name, this works on ANY row carrying "Last 6 VIN:" —
+    confirmed live, Inventory rows show it too — _row_matches_query
+    below reuses it for both."""
     match = DEAL_VIN_RE.search(text)
     return match.group(1) if match else None
+
+
+STOCK_NUMBER_RE = re.compile(r"Stock #:\s*(\S+)")
+
+
+def _row_stock_number(text: str) -> str | None:
+    match = STOCK_NUMBER_RE.search(text)
+    return match.group(1) if match else None
+
+
+def _stock_number_matches(row_stock: str, query: str) -> bool:
+    """A plain equality check, not a prefix/substring one — confirmed
+    required (2026-12-19): dealer stock numbers can carry a trailing
+    condition-code letter the invoice's own stock_number value never
+    includes (e.g. real DealerCenter data showed "22276W" for an
+    invoice whose own stock_number was plain "22276"). Stripping only
+    TRAILING LETTERS (never digits) before comparing accepts that case
+    while still rejecting an unrelated VIN tail that merely starts
+    with the same digits (confirmed live: query "22276" also matched
+    an unrelated vehicle's VIN tail "222761" — stripping letters from
+    that, since it's not even in the Stock # field, never applies)."""
+    return row_stock.strip().rstrip(string.ascii_letters).casefold() == query.strip().casefold()
+
+
+def _row_matches_query(row_text: str, query: str) -> bool:
+    """Confirmed required (2026-12-19), reproduced live for invoices
+    591 and 793: DealerCenter's own search is a broad substring match
+    across multiple fields (Stock #, VIN tail, even a Customer row's
+    phone number) — a query like "22494" can surface an entirely
+    unrelated vehicle merely because its VIN tail starts with those
+    digits. A row only counts as a real candidate if ITS OWN Stock #
+    or VIN tail actually matches what was searched for — checking
+    both (not short-circuiting on whichever is present first) matters
+    because a stock-number-tier query can genuinely match via VIN and
+    vice versa; DealerCenter's search doesn't distinguish by tier.
+    Rows with neither field at all (synthetic test fixtures, or any
+    row shape not yet seen live) fail OPEN — this only filters out
+    rows that fail an identifiable field that's actually present."""
+    stock = _row_stock_number(row_text)
+    vin_tail = _deal_vin(row_text)
+    if stock is None and vin_tail is None:
+        return True
+    if stock is not None and _stock_number_matches(stock, query):
+        return True
+    if vin_tail is not None and vin_tail.strip().casefold() == query.strip().casefold():
+        return True
+    return False
 
 
 class SearchInvoiceTool(Tool):
@@ -184,7 +235,10 @@ class SearchInvoiceTool(Tool):
         **kwargs,
     ) -> ToolResult:
         if vin:
-            result = self._search_once(driver, vin[-6:])
+            # stock_number passed as a tie-break hint, not a query of
+            # its own — see _search_once's docstring: two different
+            # real vehicles can genuinely share the same last-6 VIN.
+            result = self._search_once(driver, vin[-6:], stock_number_hint=stock_number)
             if result is not None:
                 return result
 
@@ -205,7 +259,15 @@ class SearchInvoiceTool(Tool):
 
         raise StepFailure(self.name, "not found in inventory or deal")
 
-    def _search_once(self, driver: BrowserDriver, query: str) -> ToolResult | None:
+    def _search_once(
+        self, driver: BrowserDriver, query: str, stock_number_hint: str | None = None
+    ) -> ToolResult | None:
+        """stock_number_hint is only ever passed for the VIN tier — see
+        run(). It exists purely to break a genuine last-6-VIN
+        collision between two different real vehicles (confirmed live,
+        invoice 616); every other tier searches BY the invoice's own
+        stock_number/po_number/customer_name directly and has no need
+        for a separate hint."""
         driver.fill(SEARCH_BOX_SELECTOR, query)
 
         # The dropdown renders asynchronously after typing — find_all_text()
@@ -221,11 +283,40 @@ class SearchInvoiceTool(Tool):
         # — never counted toward Inventory or Deal, never part of any
         # ambiguity check, never clicked. See CUSTOMER_TEXT_MARKER's
         # and PREQUAL_TEXT_MARKER's comments for why (live bugs: both
-        # were previously miscounted as Inventory).
+        # were previously miscounted as Inventory). _row_matches_query
+        # additionally drops any row DealerCenter's own broad substring
+        # search surfaced whose OWN Stock #/VIN doesn't actually match
+        # what was searched — see its docstring (confirmed live,
+        # invoices 591/793).
         inventory_rows = [
-            r for r in all_rows if not _is_deal_row(r) and not _is_customer_row(r) and not _is_prequal_row(r)
+            r
+            for r in all_rows
+            if not _is_deal_row(r)
+            and not _is_customer_row(r)
+            and not _is_prequal_row(r)
+            and _row_matches_query(r, query)
         ]
+        # Deal rows deliberately do NOT get the same _row_matches_query
+        # filter — confirmed required (2026-12-19): a Deal's real match
+        # can legitimately be via a field this app never sees in the
+        # row text at all (PO#, an internal deal reference), so a Deal
+        # row's own VIN tail not equaling the query doesn't mean it's
+        # irrelevant the way it does for Inventory rows. The existing
+        # same-VIN dedup below already handles Deal-row ambiguity on
+        # its own terms.
         deal_rows = [r for r in all_rows if _is_deal_row(r)]
+
+        # Confirmed required (2026-12-19), reproduced live for invoice
+        # 616: two different real vehicles can share the exact same
+        # last-6 VIN — a genuine collision _row_matches_query can't
+        # resolve on its own (both rows' own VIN tails really do match
+        # the query). When the invoice also carries its own
+        # stock_number, use it to pick the one row that's actually
+        # THIS vehicle before giving up as ambiguous.
+        if len(inventory_rows) > 1 and stock_number_hint:
+            narrowed = [r for r in inventory_rows if _row_matches_query(r, stock_number_hint)]
+            if len(narrowed) == 1:
+                inventory_rows = narrowed
 
         # Confirmed required (2026-12-09), reproduced live for query
         # "F42116" (invoice 241321): a single, clean Inventory match

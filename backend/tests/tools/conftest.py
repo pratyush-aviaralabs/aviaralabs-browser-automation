@@ -506,6 +506,49 @@ def fake_driver_only_prequal_rows() -> FakeBrowserDriver:
     return driver
 
 
+@pytest.fixture
+def fake_driver_stock_search_also_matches_unrelated_vin_substring() -> FakeBrowserDriver:
+    """Confirmed live (2026-12-19), reproduced for invoice 591: a stock-
+    number search ("22494") against real DealerCenter data returned the
+    genuine match PLUS an entirely unrelated vehicle (Stock #: 20449AS)
+    whose own VIN tail ("224946") merely STARTS WITH the same digits —
+    DealerCenter's own search is a broad substring match across fields,
+    not an exact one. The code must count only the row whose OWN Stock #
+    or VIN tail actually equals the query, not every row DealerCenter's
+    search happened to surface."""
+    driver = FakeBrowserDriver()
+    driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
+        "2022 FORD BRONCO BADLANDS SPORT UTILITY 4D\n$32,336.00\nLast 6 VIN: B70116\n"
+        "Ext. Color: WHITE\nMileage: 51983\nStatus: In Inventory\nStock #: 22494",
+        "2005 DODGE DAKOTA QUAD CAB ST PICKUP 4D 5 1/2 FT\n$9,495.00\nLast 6 VIN: 224946\n"
+        "Ext. Color: SILVER\nMileage: 92071\nStatus: Sold\nStock #: 20449AS",
+        "Deal #: 15279\n2005 DODGE DAKOTA QUAD CAB\nLast 6 VIN: 224946\nBRETT LEWIS\n"
+        "1570 29TH AVE APT 3\nStatus: Sold - Funded\nDeal Date: 7/13/2026",
+    ]
+    driver.on_wait_visible = lambda sel, t: True
+    return driver
+
+
+@pytest.fixture
+def fake_driver_vin_collision_two_real_vehicles() -> FakeBrowserDriver:
+    """Confirmed live (2026-12-19), reproduced for invoice 616: TWO
+    genuinely different physical vehicles (different price, mileage,
+    Stock #) can share the exact same last-6 VIN digits by real-world
+    coincidence — not a classification bug, a real collision. Used by
+    two tests: with a stock_number hint available it must resolve via
+    the invoice's own stock number; without one, it must stay a real
+    ambiguous failure."""
+    driver = FakeBrowserDriver()
+    driver.find_all_text_results[SEARCH_RESULT_ROW_SELECTOR] = [
+        "2022 FORD F250 SUPER DUTY CREW CAB LARIAT PICKUP 4D 6 3/4 FT\n$43,600.00\n"
+        "Last 6 VIN: F80907\nExt. Color: GRAY\nMileage: 134096\nStatus: In Inventory\nStock #: 22553",
+        "2022 FORD F250 SUPER DUTY CREW CAB LARIAT PICKUP 4D 6 3/4 FT\n$47,900.00\n"
+        "Last 6 VIN: F80907\nExt. Color: GRAY\nMileage: 114037\nStatus: Sold\nStock #: 20023",
+    ]
+    driver.on_wait_visible = lambda sel, t: True
+    return driver
+
+
 def _vendor_dialog_driver(results_by_query) -> FakeBrowserDriver:
     """Models the real dialog end to end:
     - The FIRST read (before typing anything) sees the unfiltered
