@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import time
 from datetime import datetime
@@ -7,19 +8,59 @@ import pytest
 from httpx_oauth.clients.google import GoogleOAuth2
 from httpx_oauth.oauth2 import OAuth2Token, RefreshTokenError
 
-from dealercenter_agent.automation.gmail_mfa import GMAIL_SENDER, GMAIL_SUBJECT, GmailMfaCodeProvider
-from dealercenter_agent.config import DBConfig
-from dealercenter_agent.db.engine import get_engine, get_session_factory
+from dealercenter_agent.automation.gmail_mfa import GMAIL_SENDER, GMAIL_SUBJECT, GmailMfaCodeProvider, await_if_needed
+
+
+def test_await_if_needed_works_even_when_a_loop_is_already_running_in_this_thread():
+    """Confirmed required (2026-12-19), reproduced live: asyncio.run()
+    unconditionally raises "cannot be called from a running event loop"
+    whenever this runs inside an active create_playwright_driver()
+    session — Playwright's sync API leaves the CALLING thread's
+    event-loop state marked as running for its own greenlet dispatch,
+    deterministically, not intermittently (confirmed via a minimal
+    repro: a no-op asyncio.run() fails every time inside a
+    `with create_playwright_driver(...)` block, succeeds identically
+    outside one). This masqueraded as a Gmail-refresh-token failure in
+    production, even wrongly flagging the Gmail connection as
+    needs_reconnect, when nothing was wrong with the token at all.
+
+    Reproduced here without needing a real Playwright session: calling
+    the plain sync await_if_needed() from inside a coroutine that is
+    itself already running under asyncio.run() puts this thread in the
+    exact same state — a loop already running — that triggers the
+    identical RuntimeError."""
+
+    async def inner():
+        return "token"
+
+    async def outer():
+        return await_if_needed(inner())
+
+    assert asyncio.run(outer()) == "token"
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
 from dealercenter_agent.db.models import Base, GmailMfaConnection
 
 
 @pytest.fixture
 def db_session_factory():
-    cfg = DBConfig(_env_file=None, database_url="sqlite:///:memory:")
-    engine = get_engine(cfg)
+    # StaticPool + check_same_thread=False, not get_engine()'s plain
+    # default (SQLAlchemy's auto-selected SingletonThreadPool for
+    # ":memory:" URLs) — confirmed required (2026-12-19): await_if_needed
+    # now legitimately runs on a worker thread (see its own docstring),
+    # and test_refresh_does_not_clobber_a_concurrently_refreshed_token's
+    # fake_refresh() opens its own session mid-"network call" to
+    # simulate a concurrent writer. SingletonThreadPool hands a
+    # different thread a brand new, empty in-memory database ("no such
+    # table"); a real Postgres connection has no such per-thread
+    # quirk, so this fixture should behave like one.
+    engine = create_engine(
+        "sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False}
+    )
     Base.metadata.create_all(engine)
-    SessionFactory = get_session_factory(cfg)
-    SessionFactory.configure(bind=engine)
+    SessionFactory = sessionmaker(bind=engine)
     return SessionFactory
 
 

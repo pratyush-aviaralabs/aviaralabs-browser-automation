@@ -10,6 +10,7 @@ with the 5-minute code expiry; listing avoids that lag entirely."""
 
 import asyncio
 import base64
+import concurrent.futures
 import inspect
 import re
 import time
@@ -47,10 +48,30 @@ def await_if_needed(value):
     """httpx-oauth's OAuth methods are coroutines; tests replace them
     with plain sync functions for easy monkeypatching. Bridges both —
     a real call returns an awaitable, a test double returns the value
-    directly."""
-    if inspect.isawaitable(value):
-        return asyncio.run(value)
-    return value
+    directly.
+
+    Confirmed required (2026-12-19): a bare asyncio.run(value) fails
+    unconditionally with "cannot be called from a running event loop"
+    whenever this runs inside an active create_playwright_driver()
+    session — Playwright's sync API leaves the CALLING thread's own
+    event-loop state marked as running for its greenlet dispatch,
+    deterministically, not just occasionally. In production this
+    masqueraded as a Gmail token-refresh failure and even wrongly
+    flagged the Gmail connection as needing reconnection, when nothing
+    was wrong with the token at all — it only ever surfaced once a
+    refresh was actually needed, since the happy path (cached,
+    not-yet-expired token) never reaches this call.
+
+    Unlike Playwright's OWN sync API (browser.close() etc, which
+    genuinely requires same-thread execution), a bare httpx-oauth
+    coroutine has no thread affinity at all — running it to completion
+    in a fresh event loop on a separate thread sidesteps the calling
+    thread's loop state entirely and is safe regardless of what else
+    is active there."""
+    if not inspect.isawaitable(value):
+        return value
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+        return executor.submit(asyncio.run, value).result()
 
 
 def list_recent_message_ids(access_token: str) -> list[str]:
