@@ -179,6 +179,7 @@ NEW_ROW_MEMO_SELECTOR = LAST_ROW_XPATH + "//input[@formcontrolname='memo']"
 EXISTING_MEMO_SELECTOR = "input[formcontrolname='memo']"
 
 MAX_ADD_NEW_ATTEMPTS = 3
+MAX_DATE_FILL_ATTEMPTS = 3
 # Module-level, not a default arg, so tests can monkeypatch it to 0.
 SAVE_SETTLE_DELAY_SECONDS = 1.5
 
@@ -363,8 +364,12 @@ class CostAddTool(Tool):
         # "10/22/2026" (MM and YYYY correct, DD silently stuck at
         # today's default). The mask auto-advances MM->DD->YYYY purely
         # by digit count (2/2/4); typing "/" partway through evidently
-        # confuses that advance instead of being a no-op.
-        driver.type_text(NEW_ROW_DATE_SELECTOR, invoice_date.strftime("%m%d%Y"))
+        # confuses that advance instead of being a no-op. Even digits-only
+        # typing isn't fully reliable on its own — see
+        # _fill_date_with_retry's own docstring for the corruption found
+        # live on 2026-12-19, which is why this verifies and retries
+        # rather than trusting a single type_text() call.
+        self._fill_date_with_retry(driver, invoice_date)
 
         vendor_warning = self._select_vendor(driver, vendor_name)
 
@@ -529,6 +534,29 @@ class CostAddTool(Tool):
         except Exception as exc:
             self._close_vendor_dialog(driver)
             return f"vendor selection failed ({exc}) — Vendor left unset"
+
+    def _fill_date_with_retry(self, driver: BrowserDriver, invoice_date: date) -> None:
+        """Confirmed live (2026-12-19), invoice 0397-111332: this Kendo
+        masked Date Added input can silently corrupt a typed date — the
+        month segment reverts to its "mm" placeholder, leaving an
+        invalid date DealerCenter then refuses to Save, surfacing two
+        minutes later as the generic, misattributed "dialog did not
+        close ... Vendor left unset" failure. Verify the field actually
+        shows the intended date and retry with a fresh type attempt
+        rather than trusting type_text() blindly. Unlike Vendor, Date is
+        a required field — never silently proceed with a bad one."""
+        expected = invoice_date.strftime("%m/%d/%Y")
+        digits = invoice_date.strftime("%m%d%Y")
+        for _ in range(MAX_DATE_FILL_ATTEMPTS):
+            driver.type_text(NEW_ROW_DATE_SELECTOR, digits)
+            values = driver.find_all_values(NEW_ROW_DATE_SELECTOR)
+            if values and values[-1] == expected:
+                return
+        raise StepFailure(
+            self.name,
+            f"Date Added field shows {values!r}, expected {expected!r} after "
+            f"{MAX_DATE_FILL_ATTEMPTS} attempts — the date mask corrupted the input",
+        )
 
     def _search_vendor_candidates(self, driver: BrowserDriver, query: str) -> list[str]:
         # type_text, not fill — confirmed live (2026-11-18) that fill()

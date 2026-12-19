@@ -164,6 +164,49 @@ def test_cost_add_accepts_a_vendor_recorded_under_a_shorter_name_via_fallback(
     assert "warnings" not in result.data
 
 
+def test_cost_add_retries_the_date_field_when_the_mask_corrupts_it(
+    fake_driver_cost_add_date_mask_recovers_on_retry,
+):
+    # Confirmed live (2026-12-19), invoice 0397-111332: DealerCenter's
+    # masked Date Added input can silently corrupt a typed date (month
+    # segment reverts to its placeholder). Must verify the field
+    # actually shows the intended date and retry rather than trusting
+    # type_text() blindly.
+    driver = fake_driver_cost_add_date_mask_recovers_on_retry
+    result = CostAddTool().run(
+        driver,
+        category="Repair",
+        cost=Decimal("168.10"),
+        invoice_date=date(2026, 12, 1),
+        vendor_name="Jensen Tire & Auto",
+        memo="0397-111332",
+    )
+
+    assert result.status == ToolStatus.SUCCESS
+    assert driver.date_read_count >= 2  # actually verified and retried, not trusted blindly
+
+
+def test_cost_add_fails_clearly_when_the_date_field_never_settles(
+    fake_driver_cost_add_date_mask_never_recovers,
+):
+    # Required field, unlike Vendor — must hard-fail, clearly attributed
+    # to the date, rather than proceeding to Save with a bad date or
+    # falling through to the generic "dialog did not close" message.
+    driver = fake_driver_cost_add_date_mask_never_recovers
+    with pytest.raises(StepFailure) as exc:
+        CostAddTool().run(
+            driver,
+            category="Repair",
+            cost=Decimal("168.10"),
+            invoice_date=date(2026, 12, 1),
+            vendor_name="Jensen Tire & Auto",
+            memo="0397-111332",
+        )
+
+    assert "date" in exc.value.reason.lower()
+    assert COST_ADDS_SAVE_BUTTON_SELECTOR not in driver.clicks
+
+
 def test_cost_add_rejects_unknown_category(fake_driver_cost_add_vendor_found):
     with pytest.raises(StepFailure) as exc:
         CostAddTool().run(

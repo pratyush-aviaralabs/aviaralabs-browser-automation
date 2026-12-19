@@ -18,6 +18,7 @@ from dealercenter_agent.tools.search_invoice_tool import (
 from dealercenter_agent.tools.cost_add_tool import (
     EXISTING_MEMO_SELECTOR,
     MODAL_OPEN_SELECTOR as COST_ADD_MODAL_OPEN_SELECTOR,
+    NEW_ROW_DATE_SELECTOR,
     ROW_SELECTOR,
     VENDOR_RESULT_ROW_SELECTOR,
     VENDOR_SEARCH_INPUT_SELECTOR,
@@ -549,6 +550,21 @@ def fake_driver_vin_collision_two_real_vehicles() -> FakeBrowserDriver:
     return driver
 
 
+def _default_date_field_values(driver: FakeBrowserDriver, selector: str) -> list[str] | None:
+    """Shared default for on_find_all_values across CostAddTool
+    fixtures: the date mask behaves correctly, echoing back whatever
+    digits were last typed, reformatted. Returns None for any other
+    selector so the caller falls back to its own lookup. Tests about
+    the mask corrupting input override on_find_all_values themselves
+    (see fake_driver_cost_add_date_mask_*)."""
+    if selector != NEW_ROW_DATE_SELECTOR:
+        return None
+    digits = driver.typed.get(NEW_ROW_DATE_SELECTOR, "")
+    if len(digits) == 8:
+        return [f"{digits[0:2]}/{digits[2:4]}/{digits[4:8]}"]
+    return []
+
+
 def _vendor_dialog_driver(results_by_query) -> FakeBrowserDriver:
     """Models the real dialog end to end:
     - The FIRST read (before typing anything) sees the unfiltered
@@ -597,9 +613,14 @@ def _vendor_dialog_driver(results_by_query) -> FakeBrowserDriver:
             return not state["selected"]
         return True
 
+    def on_find_all_values(selector: str) -> list[str]:
+        default = _default_date_field_values(driver, selector)
+        return default if default is not None else driver.find_all_values_results.get(selector, [])
+
     driver.on_find_all_text = on_find_all_text
     driver.on_click = on_click
     driver.on_wait_visible = on_wait_visible
+    driver.on_find_all_values = on_find_all_values
     return driver
 
 
@@ -628,8 +649,13 @@ def fake_driver_cost_add_duplicate_memo() -> FakeBrowserDriver:
     def on_find_all_text(selector: str) -> list[str]:
         return ["row"] * state["rows"] if selector == ROW_SELECTOR else []
 
+    def on_find_all_values(selector: str) -> list[str]:
+        default = _default_date_field_values(driver, selector)
+        return default if default is not None else driver.find_all_values_results.get(selector, [])
+
     driver.on_click = on_click
     driver.on_find_all_text = on_find_all_text
+    driver.on_find_all_values = on_find_all_values
     return driver
 
 
@@ -678,6 +704,43 @@ def fake_driver_cost_add_vendor_recorded_under_a_shorter_name() -> FakeBrowserDr
         return ["O'REILLY"]
 
     return _vendor_dialog_driver(results_by_query)
+
+
+@pytest.fixture
+def fake_driver_cost_add_date_mask_recovers_on_retry() -> FakeBrowserDriver:
+    """Confirmed live (2026-12-19), invoice 0397-111332: DealerCenter's
+    masked Date Added input can corrupt a typed date (e.g. typing
+    "12012026" lands as "mm/01/2026" — the month segment reverts to its
+    placeholder). Here the first type attempt is corrupted; a second,
+    fresh attempt lands correctly."""
+    driver = _vendor_dialog_driver(["JENSEN TIRE & AUTO"])
+    driver.find_all_values_results[EXISTING_MEMO_SELECTOR] = ["00294", "", ""]
+    driver.date_read_count = 0
+
+    def on_find_all_values(selector: str) -> list[str]:
+        if selector == NEW_ROW_DATE_SELECTOR:
+            driver.date_read_count += 1
+            return ["mm/01/2026"] if driver.date_read_count < 2 else ["12/01/2026"]
+        return driver.find_all_values_results.get(selector, [])
+
+    driver.on_find_all_values = on_find_all_values
+    return driver
+
+
+@pytest.fixture
+def fake_driver_cost_add_date_mask_never_recovers() -> FakeBrowserDriver:
+    """Same corruption as above, but it never settles — every retry
+    comes back wrong, same as a few observed live cases."""
+    driver = _vendor_dialog_driver(["JENSEN TIRE & AUTO"])
+    driver.find_all_values_results[EXISTING_MEMO_SELECTOR] = ["00294", "", ""]
+
+    def on_find_all_values(selector: str) -> list[str]:
+        if selector == NEW_ROW_DATE_SELECTOR:
+            return ["mm/01/2026"]
+        return driver.find_all_values_results.get(selector, [])
+
+    driver.on_find_all_values = on_find_all_values
+    return driver
 
 
 @pytest.fixture
