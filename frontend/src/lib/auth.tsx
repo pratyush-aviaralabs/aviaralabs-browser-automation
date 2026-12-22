@@ -1,7 +1,6 @@
 import {
   createContext,
   useContext,
-  useEffect,
   useState,
   useCallback,
   ReactNode,
@@ -40,18 +39,17 @@ function captureOAuthToken(): void {
 }
 
 export const AuthProvider: FC<{ children: ReactNode }> = ({ children }) => {
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() =>
-    hasToken(),
-  );
-
-  useEffect(() => {
+  // Capture runs in the lazy initializer, not a useEffect: effects fire
+  // bottom-up (children before parents), so a route guard nested under
+  // AuthProvider could see a stale isAuthenticated and redirect to
+  // /login.html before AuthProvider's own effect ever ran. Running the
+  // capture here guarantees the first isAuthenticated value any consumer
+  // ever observes already reflects a captured token — mirrors auth.js's
+  // captureOAuthToken running ahead of requireAuth().
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     captureOAuthToken();
-    setIsAuthenticated(hasToken());
-    // Runs once on mount, before children render conditionally on auth
-    // state — mirrors auth.js's captureOAuthToken running ahead of
-    // requireAuth().
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    return hasToken();
+  });
 
   const logout = useCallback(() => {
     localStorage.removeItem('auth_token');
