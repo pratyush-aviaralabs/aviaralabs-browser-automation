@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider, useTheme } from './theme';
@@ -79,5 +79,41 @@ describe('ThemeProvider and useTheme', () => {
     // Should read from localStorage and apply dark theme
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     expect(screen.getByText('Current theme: dark')).toBeInTheDocument();
+  });
+
+  it('reveals a .sc-reveal element once it intersects the viewport', () => {
+    // jsdom has no real layout/intersection engine, so IntersectionObserver
+    // is mocked to fire its callback as intersecting as soon as it starts
+    // observing — this still proves ThemeProvider wires up an observer
+    // that adds .sc-reveal-visible, the one thing that actually makes a
+    // .sc-reveal element (opacity:0 by default, per theme.css) visible.
+    let capturedCallback: IntersectionObserverCallback | null = null;
+    const unobserve = vi.fn();
+    const disconnect = vi.fn();
+    class MockIntersectionObserver {
+      constructor(callback: IntersectionObserverCallback) {
+        capturedCallback = callback;
+      }
+      observe(target: Element) {
+        capturedCallback?.(
+          [{ target, isIntersecting: true } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        );
+      }
+      unobserve = unobserve;
+      disconnect = disconnect;
+    }
+    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+
+    render(
+      <ThemeProvider>
+        <div className="sc-reveal" data-testid="reveal-target" />
+      </ThemeProvider>
+    );
+
+    expect(screen.getByTestId('reveal-target')).toHaveClass('sc-reveal-visible');
+    expect(unobserve).toHaveBeenCalled();
+
+    vi.unstubAllGlobals();
   });
 });
