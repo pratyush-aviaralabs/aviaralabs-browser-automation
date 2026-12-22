@@ -223,31 +223,27 @@ COPY . .
 RUN ln -sfn /opt/dealercenter-agent/shared/.env \
       /opt/dealercenter-agent/current/.env \
     && ln -sfn /opt/dealercenter-agent/shared/.auth_state.json \
-      /opt/dealercenter-agent/current/.auth_state.json \
-    && chmod -R a+rwX /opt/dealercenter-agent/current
+      /opt/dealercenter-agent/current/.auth_state.json
 ENV HOME=/tmp
 ENV PYTHONPATH=/opt/dealercenter-agent/current/backend
 ENTRYPOINT ["python", "scripts/run_workflow_worker.py"]
 ```
 
-**Two fixes here caught only by reading the old unit and the real call
-sites, not by inspecting this Dockerfile in isolation:**
-- `ENV PYTHONPATH=/opt/dealercenter-agent/current/backend` — confirmed
-  by re-reading `deploy/systemd/dealercenter-workflow-worker.service`:
-  it sets this exact `Environment=` line, which the container does not
-  inherit from anywhere else. Without it, `python
-  scripts/run_workflow_worker.py` cannot resolve `from
-  dealercenter_agent...` imports at all — this isn't a subtle runtime
-  edge case, it's an immediate crash on the very first container start.
-- `chmod -R a+rwX /opt/dealercenter-agent/current` — checked every call
-  site of `driver.screenshot()` (`automation/playwright_driver.py:237`)
-  against the actual `workflow_run` pipeline code
-  (`workflow/jobs.py`, every file in `tools/`): it's never called there
-  at all (the only screenshot/live-debugging paths live in
-  `web/runner.py`, which stays host-native and isn't part of this
-  container). So nothing currently writes under `backend/` at runtime —
-  confirmed, not assumed. This `chmod` costs nothing and closes the gap
-  anyway, in case that ever silently changes.
+**One fix here caught only by reading the old unit, not by inspecting
+this Dockerfile in isolation**: `ENV
+PYTHONPATH=/opt/dealercenter-agent/current/backend` — confirmed by
+re-reading `deploy/systemd/dealercenter-workflow-worker.service`: it
+sets this exact `Environment=` line, which the container does not
+inherit from anywhere else. Without it, `python
+scripts/run_workflow_worker.py` cannot resolve `from
+dealercenter_agent...` imports at all — this isn't a subtle runtime
+edge case, it's an immediate crash on the very first container start.
+
+(No defensive `chmod` on the code directory: checked every call site of
+`driver.screenshot()` against the actual `workflow_run` pipeline code —
+it's never called there at all, confirmed, not assumed — so there's
+nothing that writes under `backend/` at runtime to protect, and no
+reason to loosen permissions beyond what's actually needed.)
 
 No `USER` directive — the container runs as `dealercenter`'s UID:GID via
 Compose's `user:` field instead, so no named user needs to exist in the
@@ -289,19 +285,41 @@ Expected: prints `launched: <chromium version string>`, exits 0 — no
 crash, no permission error from running as an unmapped UID.
 
 - [ ] **Step 2: Verify the image's Playwright version matches the pinned
-  package exactly**
+  package exactly, and compare the image's Python version against the
+  VM's real venv** (confirmed on the VM: the current venv runs Python
+  `3.12.3` — not assumed, checked directly via
+  `venv/bin/python3 --version`. A different minor version inside the
+  image wouldn't necessarily break anything, since the image installs
+  all dependencies fresh rather than reusing the VM's venv, but a
+  pinned package lacking a wheel for whatever version the base image
+  ships would surface right here, not three tasks later)
 
-Run: `docker run --rm --entrypoint python dealercenter-workflow-worker:smoketest -c "import playwright; print(playwright.__version__)"`
-Expected: `1.55.0`.
+Run: `docker run --rm --entrypoint python dealercenter-workflow-worker:smoketest -c "import playwright, sys; print(playwright.__version__); print(sys.version)"`
+Expected: `1.55.0`, and a Python version line — compare it against the
+VM's confirmed `3.12.3`; if they differ, that's informational, not
+automatically a blocker, but note it.
 
 - [ ] **Step 3: Confirm the symlinks resolve correctly against the real,
-  live `shared/` directory — read-only** (does not write anything;
-  proves the path mirroring works before anything depends on it)
+  live `shared/` directory — AND confirm it's the real code path the
+  worker actually uses, not an assumption about which one it uses** —
+  read-only, does not write anything
 
-Run: `docker run --rm --user 999:988 -v /opt/dealercenter-agent/shared:/opt/dealercenter-agent/shared:ro --entrypoint python dealercenter-workflow-worker:smoketest -c "import pathlib; print(len(pathlib.Path('/opt/dealercenter-agent/current/.auth_state.json').read_text())); print(pathlib.Path('/opt/dealercenter-agent/shared/storage_data').is_dir())"`
-Expected: prints a nonzero character count (the real session file's
-length) and `True` — confirms both the symlink resolution and the
-`storage_data` path, without writing anything.
+Confirmed by reading `workflow/jobs.py` directly: the worker does not
+use `BrowserConfig.auth_state_path` at all (that field is unused dead
+code for this purpose) — it imports `_load_saved_state` straight from
+`web/runner.py` (`from ..web.runner import ... _load_saved_state`), the
+exact same function the web app's own session-refresh flow uses. So the
+real test is whether *that* function, called the way the worker actually
+calls it, resolves correctly inside the container — not a hardcoded
+path guess:
+
+Run: `docker run --rm --user 999:988 -v /opt/dealercenter-agent/shared:/opt/dealercenter-agent/shared:ro --entrypoint python dealercenter-workflow-worker:smoketest -c "from dealercenter_agent.web.runner import STATE_FILE, _load_saved_state; print(STATE_FILE); state = _load_saved_state(); print('cookies:', len(state.get('cookies', [])) if state else None); import pathlib; print(pathlib.Path('/opt/dealercenter-agent/shared/storage_data').is_dir())"`
+Expected: `STATE_FILE` prints `/opt/dealercenter-agent/current/.auth_state.json`;
+`cookies:` prints a nonzero count (the real session's actual cookie
+count, not just a nonzero byte length); `storage_data` check prints
+`True`. If `_load_saved_state()` returns `None` or the cookie count is
+`0`, stop — the real function the worker calls isn't seeing the real
+session, regardless of what a path-string check would have shown.
 
 - [ ] **Step 4: Confirm the app's own config classes load correctly
   inside the container** (fails fast and clearly if `PYTHONPATH` or the
@@ -456,11 +474,15 @@ separate thing.)
 
 Run: `sudo install -o dealercenter -g dealercenter -m 600 /dev/null /opt/dealercenter-agent/shared/docker-worker.env && echo 'IMAGE_TAG=smoketest' | sudo tee /opt/dealercenter-agent/shared/docker-worker.env`
 
-- [ ] **Step 3: Install and enable the unit (not started yet)**
+- [ ] **Step 3: Install the unit — do not enable it yet** (enabling
+  early would mean a reboot before Task 8's cutover starts both workers
+  at boot; enabling happens explicitly in Task 8 Step 3, once cutover is
+  actually decided)
 
 Run: `sudo cp deploy/systemd/dealercenter-workflow-worker-docker.service /etc/systemd/system/ && sudo systemctl daemon-reload`
 Expected: no errors; `systemctl status dealercenter-workflow-worker-docker`
-shows `inactive (dead)`, not `not-found`.
+shows `inactive (dead)`, not `not-found`; `systemctl is-enabled
+dealercenter-workflow-worker-docker` shows `disabled`.
 
 - [ ] **Step 4: Commit**
 
@@ -492,7 +514,12 @@ Constraints for exactly why.
 - [ ] **Step 1: Add an image build + tag step, keyed to the release
   directory's own timestamp**
 
-In `deploy/deploy.sh`, add: `docker build -t "dealercenter-workflow-worker:$(basename "$RELEASE_DIR")" -f backend/Dockerfile backend`.
+In `deploy/deploy.sh`, add: `docker build -t "dealercenter-workflow-worker:$(basename "$RELEASE_DIR")" -f "$RELEASE_DIR/backend/Dockerfile" "$RELEASE_DIR/backend"` —
+absolute paths anchored to `$RELEASE_DIR`, not relative ones, since the
+script `cd`s into `$RELEASE_DIR/backend` earlier for the (unrelated)
+venv-build step for the other three services, and a relative `backend`
+path here would silently depend on exactly where in the script this
+line happens to run.
 
 - [ ] **Step 2: Write the tag to the file the systemd unit's
   `EnvironmentFile=` reads**
@@ -526,23 +553,34 @@ if ! systemctl is-active --quiet dealercenter-workflow-worker \
 fi
 ```
 
-- [ ] **Step 4: Add image pruning alongside the existing release
-  pruning**
+- [ ] **Step 4: Add image AND build-cache pruning alongside the existing
+  release pruning**
 
 Immediately after the existing "prune old releases, keep current +
 previous" step: keep only the two `dealercenter-workflow-worker` images
-matching the current and previous release's tags, remove the rest.
+matching the current and previous release's tags, remove the rest; also
+run `docker builder prune -f --filter "until=168h"` (or similar) so the
+build cache doesn't grow unbounded on the 24 GB-free disk alongside the
+tagged images themselves.
 
-- [ ] **Step 5: Verify a full deploy dry-run** (the old host-native
-  worker is still live at this point — Task 8 hasn't happened yet — so
-  this only proves the build/tag/restart mechanics work, not a real
-  cutover)
+- [ ] **Step 5: Verify a full deploy dry-run, and confirm the container
+  isn't crash-looping, not just technically "active" for a moment**
+  (Review Focus: `systemctl is-active` checked immediately after a
+  restart can read `active` even if the container crashed and systemd's
+  `Restart=always`/`RestartSec=3` already cycled it once — a crash-loop
+  can look healthy for the split second the check runs)
 
-Run the deploy script against a release with no code changes.
+Run the deploy script against a release with no code changes. Then,
+*waiting several seconds first* (long enough for at least one
+`RestartSec=3` cycle to have occurred if it were going to crash-loop):
+`systemctl show dealercenter-workflow-worker-docker -p NRestarts`
 Expected: deploy completes; a new image tagged with that release's
 timestamp exists; `/opt/dealercenter-agent/shared/docker-worker.env`
 contains that same tag; the three untouched services' PIDs changed as
 before; at most two `dealercenter-workflow-worker` images remain.
+`NRestarts=0` (or whatever it was before this deploy, unchanged) — if it
+incremented, the container is crash-looping, not healthy, regardless of
+what a single `is-active` check shows.
 **Also expected, proving `try-restart`'s no-op behavior**: the host-native
 worker (still active) restarted, but `dealercenter-workflow-worker-docker`
 (still inactive at this point — Task 8 hasn't happened) stayed inactive —
