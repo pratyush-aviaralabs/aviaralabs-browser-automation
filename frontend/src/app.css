@@ -6,14 +6,33 @@ theme.css's own mobile-overlay behavior switches at (max-width: 768px) —
 mobile always gets the full-width overlay sidebar, never a collapsed one. */
 
 @media (min-width: 769px) {
+  .sc-sidebar {
+    position: relative;
+    transition: width 0.2s ease;
+  }
+
   .sc-sidebar.collapsed {
     width: 4.5rem;
+  }
+
+  /* Labels fade + shrink out rather than snapping away with display:none,
+  so the collapse reads as one continuous motion instead of two. */
+  .sc-sidebar-label,
+  .sc-sidebar-brand-text,
+  .sc-sidebar-org-name {
+    display: inline-block;
+    max-width: 10rem;
+    opacity: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    transition: opacity 0.12s ease, max-width 0.2s ease;
   }
 
   .sc-sidebar.collapsed .sc-sidebar-label,
   .sc-sidebar.collapsed .sc-sidebar-brand-text,
   .sc-sidebar.collapsed .sc-sidebar-org-name {
-    display: none;
+    max-width: 0;
+    opacity: 0;
   }
 
   .sc-sidebar.collapsed .sc-sidebar-brand-row {
@@ -27,8 +46,31 @@ mobile always gets the full-width overlay sidebar, never a collapsed one. */
   .sc-sidebar.collapsed .sc-sidebar-footer {
     flex-direction: column;
   }
-}
 
-.sc-sidebar-collapse-toggle {
-  flex-shrink: 0;
+  /* Collapse toggle: a small circular button that floats on the
+  sidebar's own right border — the common "rail" pattern (Linear,
+  Notion, VS Code) — rather than competing for space inside the brand
+  row. Stays put and just flips its icon/position as the sidebar
+  resizes under it. */
+  .sc-sidebar-collapse-toggle {
+    position: absolute;
+    top: 1.5rem;
+    right: -0.75rem;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 9999px;
+    box-shadow: 0 1px 3px hsl(0 0% 0% / 15%);
+    opacity: 0;
+    transition: opacity 0.15s ease, transform 0.15s ease;
+  }
+
+  .sc-sidebar:hover .sc-sidebar-collapse-toggle,
+  .sc-sidebar-collapse-toggle:focus-visible {
+    opacity: 1;
+  }
+
+  .sc-sidebar-collapse-toggle svg {
+    width: 0.8125rem;
+    height: 0.8125rem;
+  }
 }
