@@ -38,18 +38,30 @@ function captureOAuthToken(): void {
   window.history.replaceState({}, '', cleanUrl);
 }
 
+// Module-level run-once guard. Capture must happen before any component
+// renders (a route guard nested under AuthProvider must never see a stale
+// isAuthenticated and redirect to /login.html before the token is
+// captured), but React's render-purity contract forbids relying on a side
+// effect inside a useState lazy initializer: Strict Mode double-invokes it,
+// and it would silently re-run if AuthProvider ever remounted or were used
+// twice in the tree. Running it once at module evaluation time — before
+// React even starts rendering — avoids all of that. captureOAuthToken()
+// itself is idempotent, but the guard makes that no longer something this
+// code depends on.
+let hasCapturedOAuthToken = false;
+
+function runOAuthCaptureOnce(): void {
+  if (hasCapturedOAuthToken) {
+    return;
+  }
+  hasCapturedOAuthToken = true;
+  captureOAuthToken();
+}
+
+runOAuthCaptureOnce();
+
 export const AuthProvider: FC<{ children: ReactNode }> = ({ children }) => {
-  // Capture runs in the lazy initializer, not a useEffect: effects fire
-  // bottom-up (children before parents), so a route guard nested under
-  // AuthProvider could see a stale isAuthenticated and redirect to
-  // /login.html before AuthProvider's own effect ever ran. Running the
-  // capture here guarantees the first isAuthenticated value any consumer
-  // ever observes already reflects a captured token — mirrors auth.js's
-  // captureOAuthToken running ahead of requireAuth().
-  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    captureOAuthToken();
-    return hasToken();
-  });
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean>(hasToken);
 
   const logout = useCallback(() => {
     localStorage.removeItem('auth_token');
