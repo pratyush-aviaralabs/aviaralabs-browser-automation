@@ -1,0 +1,19 @@
+services:
+  dealercenter-workflow-worker:
+    image: dealercenter-workflow-worker:${IMAGE_TAG:?IMAGE_TAG must be set}
+    container_name: dealercenter-workflow-worker
+    user: "999:988"
+    init: true
+    ipc: host
+    network_mode: host
+    restart: "no"
+    stop_grace_period: 310s
+    volumes:
+      - /opt/dealercenter-agent/shared:/opt/dealercenter-agent/shared
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    mem_limit: 1536m
+    mem_reservation: 512m
