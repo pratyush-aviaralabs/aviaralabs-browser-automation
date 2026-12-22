@@ -15,7 +15,6 @@ type Theme = 'light' | 'dark';
 interface ThemeContextType {
   theme: Theme;
   toggleTheme: () => void;
-  logoSrc: string;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
@@ -41,10 +40,8 @@ export const ThemeProvider: FC<{ children: ReactNode }> = ({ children }) => {
     });
   };
 
-  const logoSrc = theme === 'light' ? RELAY_LOGO_LIGHT : RELAY_LOGO_DARK;
-
   return (
-    <ThemeContext.Provider value={{ theme, toggleTheme, logoSrc }}>
+    <ThemeContext.Provider value={{ theme, toggleTheme }}>
       {children}
     </ThemeContext.Provider>
   );
