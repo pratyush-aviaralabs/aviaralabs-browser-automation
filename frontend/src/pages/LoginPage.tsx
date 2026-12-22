@@ -1,6 +1,6 @@
 import { FormEvent, useId, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
-import { useTheme } from '../lib/theme';
+import { useTheme, RELAY_LOGO_LIGHT, RELAY_LOGO_DARK } from '../lib/theme';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import Label from '../components/ui/Label';
@@ -59,6 +59,12 @@ export default function LoginPage() {
       </button>
 
       <Card className="p-6 w-full max-w-sm flex flex-col gap-4 sc-reveal">
+        <img
+          src={theme === 'dark' ? RELAY_LOGO_DARK : RELAY_LOGO_LIGHT}
+          alt="Aviara Relay"
+          className="sc-sidebar-logo"
+          style={{ height: '1.75rem', alignSelf: 'center', marginBottom: '0.25rem' }}
+        />
         <div className="text-center">
           <div className="sc-page-title">Sign in</div>
           <div className="sc-page-subtitle">Aviara Relay</div>

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ThemeProvider } from '../lib/theme';
+import { ThemeProvider, RELAY_LOGO_LIGHT, RELAY_LOGO_DARK } from '../lib/theme';
 import LoginPage from './LoginPage';
 
 function renderLoginPage() {
@@ -32,6 +32,22 @@ describe('LoginPage', () => {
       value: originalLocation,
     });
     vi.restoreAllMocks();
+  });
+
+  it('renders the Aviara Relay logo using the light-theme asset by default', () => {
+    renderLoginPage();
+
+    const logo = screen.getByAltText('Aviara Relay') as HTMLImageElement;
+    expect(logo.src).toContain(RELAY_LOGO_LIGHT);
+  });
+
+  it('swaps the logo to the dark-theme asset when the theme is dark', async () => {
+    localStorage.setItem('theme', 'dark');
+
+    renderLoginPage();
+
+    const logo = (await screen.findByAltText('Aviara Relay')) as HTMLImageElement;
+    expect(logo.src).toContain(RELAY_LOGO_DARK);
   });
 
   it('submitting valid credentials stores the token and navigates to /app-relay', async () => {
