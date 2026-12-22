@@ -1,4 +1,4 @@
-import { FormEvent, useId, useState } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { useTheme, RELAY_LOGO_LIGHT, RELAY_LOGO_DARK } from '../lib/theme';
 import Button from '../components/ui/Button';

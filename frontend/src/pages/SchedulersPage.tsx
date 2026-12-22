@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { authFetch } from '../lib/api';
 import DataTable, { type Column } from '../components/ui/DataTable';
 import InlineEditCell from '../components/ui/InlineEditCell';

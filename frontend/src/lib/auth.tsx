@@ -3,8 +3,8 @@ import {
   useContext,
   useState,
   useCallback,
-  ReactNode,
-  FC,
+  type ReactNode,
+  type FC,
 } from 'react';
 
 interface AuthContextType {

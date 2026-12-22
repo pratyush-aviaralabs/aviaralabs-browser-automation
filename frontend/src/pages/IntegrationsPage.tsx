@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Ban } from 'lucide-react';
 import { authFetch } from '../lib/api';
 import RequireSuperadmin from '../components/RequireSuperadmin';

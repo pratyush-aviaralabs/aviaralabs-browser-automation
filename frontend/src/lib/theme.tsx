@@ -3,8 +3,8 @@ import {
   useContext,
   useEffect,
   useState,
-  ReactNode,
-  FC,
+  type ReactNode,
+  type FC,
 } from 'react';
 
 export const RELAY_LOGO_LIGHT = '/aviara-relay-logo.avif';

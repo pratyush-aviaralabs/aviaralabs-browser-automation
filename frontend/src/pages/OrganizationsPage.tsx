@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState, type FormEvent } from 'react';
 import { authFetch } from '../lib/api';
 import RequireSuperadmin from '../components/RequireSuperadmin';
 import DataTable, { type Column } from '../components/ui/DataTable';
