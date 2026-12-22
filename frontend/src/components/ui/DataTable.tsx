@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 
 export interface Column<T> {
   key: string;
-  header: string;
+  header: ReactNode;
   sortable?: boolean;
   render?: (row: T) => ReactNode;
 }
@@ -34,7 +34,8 @@ export interface DataTableProps<T> {
 
 const SKELETON_ROW_COUNT = 5;
 
-function headerLabel<T>(column: Column<T>, sort: SortConfig | undefined): string {
+function headerLabel<T>(column: Column<T>, sort: SortConfig | undefined): ReactNode {
+  if (typeof column.header !== 'string') return column.header;
   if (!sort || sort.sortBy !== column.key) return column.header;
   return `${column.header} ${sort.sortDir === 'asc' ? '▲' : '▼'}`;
 }
