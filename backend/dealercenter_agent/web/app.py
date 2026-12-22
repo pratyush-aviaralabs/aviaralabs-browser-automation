@@ -14,6 +14,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, or_, select
 
 from fastapi_users_db_sqlalchemy import SQLAlchemyUserDatabase
@@ -50,6 +51,12 @@ app.add_exception_handler(InvalidOAuthLoginError, invalid_oauth_login_handler)
 app.add_middleware(OAuthCallbackRedirectMiddleware)
 
 STATIC_DIR = Path(__file__).parent / "static"
+# The built React SPA (frontend/dist, produced by `npm run build`) —
+# the 6 ported pages below all serve its index.html and share its
+# bundled assets; Live Run (/app-relay, index.html) stays on the old
+# static files and is untouched.
+FRONTEND_DIST_DIR = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+app.mount("/assets", StaticFiles(directory=FRONTEND_DIST_DIR / "assets"), name="spa-assets")
 _SESSION_FACTORY = get_session_factory(DBConfig())
 
 # A real PDF for the UI's "Send test payload" / "Start load test" buttons
@@ -80,11 +87,6 @@ async def theme_css():
     return _no_cache_file(STATIC_DIR / "theme.css", "text/css")
 
 
-@app.get("/loading.js")
-async def loading_js():
-    return _no_cache_file(STATIC_DIR / "loading.js", "application/javascript")
-
-
 @app.get("/auth.js")
 async def auth_js():
     return _no_cache_file(STATIC_DIR / "auth.js", "application/javascript")
@@ -97,7 +99,7 @@ async def theme_js():
 
 @app.get("/login.html")
 async def login_page():
-    return _no_cache_file(STATIC_DIR / "login.html", "text/html")
+    return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
 
 
 @app.get("/aviara-relay-logo.avif")
@@ -213,7 +215,7 @@ async def index():
 
 @app.get("/app-relay/invoices.html")
 async def invoices_page():
-    return _no_cache_file(STATIC_DIR / "invoices.html", "text/html")
+    return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
 
 
 # Allow-listed, not interpolated directly into SQL — the UI's sort
@@ -404,22 +406,22 @@ async def get_invoice(invoice_id: int, user: User = Depends(current_active_user)
 
 @app.get("/app-relay/workflow-runs.html")
 async def workflow_runs_page():
-    return _no_cache_file(STATIC_DIR / "workflow_runs.html", "text/html")
+    return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
 
 
 @app.get("/app-relay/schedulers.html")
 async def schedulers_page():
-    return _no_cache_file(STATIC_DIR / "schedulers.html", "text/html")
+    return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
 
 
 @app.get("/app-relay/integrations.html")
 async def integrations_page():
-    return _no_cache_file(STATIC_DIR / "integrations.html", "text/html")
+    return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
 
 
 @app.get("/app-relay/organizations.html")
 async def organizations_page():
-    return _no_cache_file(STATIC_DIR / "organizations.html", "text/html")
+    return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
 
 
 # Same allow-list reasoning as _INVOICE_SORT_COLUMNS.
