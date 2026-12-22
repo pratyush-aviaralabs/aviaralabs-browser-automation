@@ -56,7 +56,11 @@ STATIC_DIR = Path(__file__).parent / "static"
 # bundled assets; Live Run (/app-relay, index.html) stays on the old
 # static files and is untouched.
 FRONTEND_DIST_DIR = Path(__file__).resolve().parents[3] / "frontend" / "dist"
-app.mount("/assets", StaticFiles(directory=FRONTEND_DIST_DIR / "assets"), name="spa-assets")
+app.mount(
+    "/assets",
+    StaticFiles(directory=FRONTEND_DIST_DIR / "assets", check_dir=False),
+    name="spa-assets",
+)
 _SESSION_FACTORY = get_session_factory(DBConfig())
 
 # A real PDF for the UI's "Send test payload" / "Start load test" buttons
@@ -100,6 +104,21 @@ async def theme_js():
 @app.get("/login.html")
 async def login_page():
     return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
+
+
+@app.get("/favicon.svg")
+async def favicon():
+    # frontend/dist (gitignored, produced by `npm run build`) is only
+    # partially mounted — /assets above, not the directory itself — so
+    # index.html's <link rel="icon" href="/favicon.svg"> 404s on every
+    # migrated page without this explicit route. Checked at request
+    # time, not import time, so a missing build just 404s here instead
+    # of crashing the whole app on import (same reasoning as the
+    # check_dir=False StaticFiles mount above).
+    favicon_path = FRONTEND_DIST_DIR / "favicon.svg"
+    if not favicon_path.is_file():
+        raise HTTPException(404, "favicon.svg not found — run `npm run build` in frontend/")
+    return _no_cache_file(favicon_path, "image/svg+xml")
 
 
 @app.get("/aviara-relay-logo.avif")
