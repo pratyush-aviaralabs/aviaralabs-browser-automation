@@ -1,0 +1,18 @@
+[Unit]
+Description=DealerCenter Agent - workflow run worker (containerized)
+After=network.target redis-server.service postgresql.service docker.service
+Wants=redis-server.service postgresql.service
+Requires=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/dealercenter-agent/current/backend
+EnvironmentFile=/opt/dealercenter-agent/shared/docker-worker.env
+ExecStart=/usr/bin/docker compose -f /opt/dealercenter-agent/current/backend/docker-compose.yml up
+ExecStop=/usr/bin/docker compose -f /opt/dealercenter-agent/current/backend/docker-compose.yml down
+Restart=always
+RestartSec=3
+TimeoutStopSec=320
+
+[Install]
+WantedBy=multi-user.target
