@@ -1,7 +1,9 @@
+# syntax=docker/dockerfile:1
 FROM mcr.microsoft.com/playwright/python:v1.55.0-noble AS base
 WORKDIR /opt/dealercenter-agent/current/backend
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install -r requirements.txt
 COPY . .
 RUN ln -sfn /opt/dealercenter-agent/shared/.env \
       /opt/dealercenter-agent/current/.env \

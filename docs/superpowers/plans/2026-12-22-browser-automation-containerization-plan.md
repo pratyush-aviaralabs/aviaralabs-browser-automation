@@ -215,10 +215,12 @@ one into an image layer if it did).
 - [ ] **Step 2: Write `backend/Dockerfile`**
 
 ```dockerfile
+# syntax=docker/dockerfile:1
 FROM mcr.microsoft.com/playwright/python:v1.55.0-noble AS base
 WORKDIR /opt/dealercenter-agent/current/backend
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install -r requirements.txt
 COPY . .
 RUN ln -sfn /opt/dealercenter-agent/shared/.env \
       /opt/dealercenter-agent/current/.env \
@@ -228,6 +230,17 @@ ENV HOME=/tmp
 ENV PYTHONPATH=/opt/dealercenter-agent/current/backend
 ENTRYPOINT ["python", "scripts/run_workflow_worker.py"]
 ```
+
+(Confirmed locally, 2026-12-22: a BuildKit cache mount for pip's own
+download cache, rather than `--no-cache-dir`, since the mount is
+excluded from the final image layer regardless — no image-size cost,
+but future rebuilds that *do* need to re-run this step (e.g. after a
+`requirements.txt` change) reuse already-downloaded wheels instead of
+re-fetching them over the network. Verified: build completed in ~65s
+with the base image already cached; the follow-up rebuild that
+introduced this cache mount took ~2 minutes, since the mount itself was
+empty on its first-ever use — the benefit shows up on the *next*
+rebuild after this one, not this one.)
 
 **One fix here caught only by reading the old unit, not by inspecting
 this Dockerfile in isolation**: `ENV
