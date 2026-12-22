@@ -223,19 +223,39 @@ COPY . .
 RUN ln -sfn /opt/dealercenter-agent/shared/.env \
       /opt/dealercenter-agent/current/.env \
     && ln -sfn /opt/dealercenter-agent/shared/.auth_state.json \
-      /opt/dealercenter-agent/current/.auth_state.json
+      /opt/dealercenter-agent/current/.auth_state.json \
+    && chmod -R a+rwX /opt/dealercenter-agent/current
 ENV HOME=/tmp
+ENV PYTHONPATH=/opt/dealercenter-agent/current/backend
 ENTRYPOINT ["python", "scripts/run_workflow_worker.py"]
 ```
 
-(No `USER` directive — the container runs as `dealercenter`'s UID:GID
-via Compose's `user:` field instead, so no named user needs to exist in
-the image at all. `HOME=/tmp` is set explicitly because UID 999 has no
+**Two fixes here caught only by reading the old unit and the real call
+sites, not by inspecting this Dockerfile in isolation:**
+- `ENV PYTHONPATH=/opt/dealercenter-agent/current/backend` — confirmed
+  by re-reading `deploy/systemd/dealercenter-workflow-worker.service`:
+  it sets this exact `Environment=` line, which the container does not
+  inherit from anywhere else. Without it, `python
+  scripts/run_workflow_worker.py` cannot resolve `from
+  dealercenter_agent...` imports at all — this isn't a subtle runtime
+  edge case, it's an immediate crash on the very first container start.
+- `chmod -R a+rwX /opt/dealercenter-agent/current` — checked every call
+  site of `driver.screenshot()` (`automation/playwright_driver.py:237`)
+  against the actual `workflow_run` pipeline code
+  (`workflow/jobs.py`, every file in `tools/`): it's never called there
+  at all (the only screenshot/live-debugging paths live in
+  `web/runner.py`, which stays host-native and isn't part of this
+  container). So nothing currently writes under `backend/` at runtime —
+  confirmed, not assumed. This `chmod` costs nothing and closes the gap
+  anyway, in case that ever silently changes.
+
+No `USER` directive — the container runs as `dealercenter`'s UID:GID via
+Compose's `user:` field instead, so no named user needs to exist in the
+image at all. `HOME=/tmp` is set explicitly because UID 999 has no
 passwd entry inside the container and therefore no default home
-directory; Chromium already receives its own explicit
-`--user-data-dir` from the existing driver code, so this is a cheap
-safety net, not a load-bearing fix — Task 3 Step 1 confirms it's
-sufficient.)
+directory; Chromium already receives its own explicit `--user-data-dir`
+from the existing driver code, so this is a cheap safety net, not a
+load-bearing fix — Task 3 Step 1 confirms it's sufficient.
 
 - [ ] **Step 3: Commit**
 
@@ -283,7 +303,19 @@ Expected: prints a nonzero character count (the real session file's
 length) and `True` — confirms both the symlink resolution and the
 `storage_data` path, without writing anything.
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 4: Confirm the app's own config classes load correctly
+  inside the container** (fails fast and clearly if `PYTHONPATH` or the
+  symlinked `.env` isn't actually working, instead of discovering it via
+  a confusing crash deep in Task 7) — read-only, prints only
+  non-secret fields
+
+Run: `docker run --rm --user 999:988 -v /opt/dealercenter-agent/shared:/opt/dealercenter-agent/shared:ro --entrypoint python dealercenter-workflow-worker:smoketest -c "from dealercenter_agent.config import DBConfig, QueueConfig; db = DBConfig(); q = QueueConfig(); print('db_backend:', db.db_backend); print('database_url set:', bool(db.database_url)); print('redis_url:', q.redis_url)"`
+Expected: prints `db_backend: postgresql` (or whatever this deployment's
+real value is), `database_url set: True`, and the real `redis_url` — no
+import errors, no empty/default values silently masking a config that
+didn't actually load.
+
+- [ ] **Step 5: Commit**
 
 Nothing new to commit — this task only verifies Task 2's artifact.
 
@@ -471,10 +503,28 @@ reboots, not just visible to the one shell that happened to run the
 deploy.
 
 - [ ] **Step 3: Remove `dealercenter-workflow-worker` from `$SERVICES`,
-  restart the Docker-based unit separately**
+  restart both worker units with `try-restart`, and fail loudly if
+  neither ends up active** (Review Focus / Blocker: `systemctl restart`
+  on an *inactive* unit **starts** it — before cutover, the container
+  unit is inactive, so a plain `restart` here would start it while the
+  host-native worker is still live; after a rollback, the same thing
+  would happen in reverse. `try-restart` is a no-op on whichever unit is
+  currently inactive, so this is correct in all three states — before
+  cutover, after cutover, and during a rollback — with the same two
+  lines)
 
 Change `$SERVICES` to the three untouched services only. Add, as its own
-step: `sudo systemctl restart dealercenter-workflow-worker-docker`.
+step:
+
+```bash
+sudo systemctl try-restart dealercenter-workflow-worker
+sudo systemctl try-restart dealercenter-workflow-worker-docker
+if ! systemctl is-active --quiet dealercenter-workflow-worker \
+   && ! systemctl is-active --quiet dealercenter-workflow-worker-docker; then
+  echo "NEITHER workflow worker is active after deploy — aborting" >&2
+  exit 1
+fi
+```
 
 - [ ] **Step 4: Add image pruning alongside the existing release
   pruning**
@@ -493,6 +543,11 @@ Expected: deploy completes; a new image tagged with that release's
 timestamp exists; `/opt/dealercenter-agent/shared/docker-worker.env`
 contains that same tag; the three untouched services' PIDs changed as
 before; at most two `dealercenter-workflow-worker` images remain.
+**Also expected, proving `try-restart`'s no-op behavior**: the host-native
+worker (still active) restarted, but `dealercenter-workflow-worker-docker`
+(still inactive at this point — Task 8 hasn't happened) stayed inactive —
+confirm with `systemctl is-active dealercenter-workflow-worker-docker` →
+`inactive`, not `active`.
 
 - [ ] **Step 6: Commit**
 
@@ -512,22 +567,33 @@ git commit -m "route the workflow-worker's deploy step through docker compose, t
 - Consumes: everything from Tasks 1-6.
 - Produces: a confirmed-safe container, the precondition for Task 8.
 
+- [ ] **Step 0: Give the old unit a stop-timeout drop-in before touching
+  it at all** (Review Focus: the idle check in Step 1 has an
+  unavoidable gap between "checked" and "stopped" — a queued job could
+  start in that window. The 90s default
+  (`DefaultTimeoutStopUSec`, confirmed on the VM) is the thing that
+  would actually hurt if that happens; this closes it directly rather
+  than relying on timing alone, and also protects Task 8's rollback
+  rehearsal)
+
+Run: `sudo mkdir -p /etc/systemd/system/dealercenter-workflow-worker.service.d && printf '[Service]\nTimeoutStopSec=320\n' | sudo tee /etc/systemd/system/dealercenter-workflow-worker.service.d/override.conf && sudo systemctl daemon-reload`
+Expected: `systemctl show dealercenter-workflow-worker -p TimeoutStopUSec`
+now shows `5min 20s`, not the default `1min 30s`.
+
 - [ ] **Step 1: Confirm the old worker is actually idle, then stop it
-  and start the container** (Review Focus: the old unit's 90s default
-  stop timeout vs. jobs that can legitimately run up to 300s)
+  and start the container**
 
 Run, before stopping anything: `cd /opt/dealercenter-agent/current/backend && venv/bin/python3 -c "from rq.registry import StartedJobRegistry; from dealercenter_agent.queue.connection import get_workflow_run_queue; q = get_workflow_run_queue(); print(len(StartedJobRegistry(queue=q).get_job_ids()))"`
 Expected: `0`. If it's not zero, wait and recheck rather than stopping
 the old worker anyway. Once confirmed idle:
 `sudo systemctl stop dealercenter-workflow-worker && sudo systemctl start dealercenter-workflow-worker-docker`
 Expected: host-native service `inactive`; new unit `active (running)`;
-`docker compose -f backend/docker-compose.yml ps` shows the container
-`Up`.
+`docker compose -f backend/docker-compose.yml --env-file /opt/dealercenter-agent/shared/docker-worker.env ps` shows the container `Up`.
 
 - [ ] **Step 2: Confirm the seeded — really, the shared, never-forked —
   session was picked up**
 
-Watch `docker compose -f backend/docker-compose.yml logs -f
+Watch `docker compose -f backend/docker-compose.yml --env-file /opt/dealercenter-agent/shared/docker-worker.env logs -f
 dealercenter-workflow-worker` through the next `LoginTool` run.
 Expected: `reused_session: true`. If `false`, stop: something about the
 bind mount or symlink resolution is wrong.
