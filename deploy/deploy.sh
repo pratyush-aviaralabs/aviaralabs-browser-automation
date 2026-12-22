@@ -95,7 +95,7 @@ venv/bin/python -m playwright install chromium
 echo "--> [3/8] Building and tagging the workflow-run worker's Docker image"
 docker build -t "dealercenter-workflow-worker:$RELEASE_TAG" \
   -f "$RELEASE_DIR/backend/Dockerfile" "$RELEASE_DIR/backend"
-echo "IMAGE_TAG=$RELEASE_TAG" | sudo -u dealercenter tee "$IMAGE_TAG_FILE" > /dev/null
+echo "IMAGE_TAG=$RELEASE_TAG" > "$IMAGE_TAG_FILE"
 
 echo "--> [4/8] Running migrations (old release still live — a failure here stops here, nothing goes live)"
 venv/bin/python -m alembic upgrade head
@@ -122,7 +122,7 @@ else
   # Write the PREVIOUS release's image tag back — otherwise a rollback
   # that lands on the containerized worker would try-restart it still
   # pointed at the new, broken release's tag, defeating the rollback.
-  echo "IMAGE_TAG=$(basename "${PREVIOUS%/}")" | sudo -u dealercenter tee "$IMAGE_TAG_FILE" > /dev/null
+  echo "IMAGE_TAG=$(basename "${PREVIOUS%/}")" > "$IMAGE_TAG_FILE"
   sudo systemctl restart $SERVICES
   restart_workflow_workers
   echo "    rolled back to ${PREVIOUS%/}"
