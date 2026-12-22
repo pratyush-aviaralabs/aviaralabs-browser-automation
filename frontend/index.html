@@ -4,7 +4,18 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend</title>
+    <title>Aviara Relay</title>
+    <script>
+      // Runs before first paint, blocking, so there's no flash of the
+      // wrong theme while the React bundle loads and ThemeProvider's own
+      // useEffect (frontend/src/lib/theme.tsx) takes over afterward.
+      // Mirrors the original vanilla-JS setInitialTheme IIFE in
+      // backend/dealercenter_agent/web/static/theme.js.
+      (function setInitialTheme() {
+        var saved = localStorage.getItem("theme");
+        document.documentElement.setAttribute("data-theme", saved === "dark" ? "dark" : "light");
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

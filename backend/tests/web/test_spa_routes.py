@@ -7,6 +7,13 @@ from dealercenter_agent.web.app import FRONTEND_DIST_DIR, app
 
 client = TestClient(app)
 
+requires_frontend_dist = pytest.mark.skipif(
+    not (FRONTEND_DIST_DIR / "index.html").is_file(),
+    reason="frontend/dist not built — run `npm run build` in frontend/ first",
+)
+
+
+@requires_frontend_dist
 @pytest.mark.parametrize("path", [
     "/login.html",
     "/app-relay/invoices.html",
@@ -26,6 +33,7 @@ def test_live_run_route_is_unchanged():
     assert "<div id=\"root\">" not in resp.text  # still the old static index.html, untouched
 
 
+@requires_frontend_dist
 def test_favicon_svg_is_served():
     # frontend/dist/favicon.svg exists in this checkout (built by
     # `npm run build`) — confirms the explicit /favicon.svg route
@@ -77,6 +85,7 @@ def test_mounting_assets_does_not_require_directory_to_exist(tmp_path):
     probe_app.mount("/assets", StaticFiles(directory=missing_dir, check_dir=False), name="spa-assets")
 
 
+@requires_frontend_dist
 def test_frontend_dist_assets_directory_exists_in_this_checkout():
     # Sanity check that the real app's mount (frontend/dist/assets) is
     # actually present here, so the parametrized SPA-route tests above
