@@ -1,0 +1,624 @@
+/* shadcn/ui "zinc" light theme — CSS variables + the small set of
+component classes these pages actually use (card, button, input,
+badge, sidebar). No build step, no component library import — just
+the same visual language applied directly, since these are plain
+static HTML pages, not a React app. */
+
+:root {
+  --background: 0 0% 100%;
+  --foreground: 240 10% 3.9%;
+  --card: 0 0% 100%;
+  --card-foreground: 240 10% 3.9%;
+  /* Brand lime (landing page's lime-500, #a9e83e) — same accent the
+  dark theme uses for primary buttons/focus rings, instead of plain
+  black, so the two themes read as the same brand, not two different
+  products. */
+  --primary: 82 79% 58%;
+  --primary-foreground: 120 15% 10%;
+  --secondary: 240 4.8% 95.9%;
+  --secondary-foreground: 240 5.9% 10%;
+  --muted: 240 4.8% 95.9%;
+  --muted-foreground: 240 3.8% 46.1%;
+  --border: 240 5.9% 90%;
+  --input: 240 5.9% 90%;
+  --ring: 82 79% 58%;
+  --radius: 0.5rem;
+  --success: 142 71% 40%;
+  --warning: 32 95% 44%;
+  --destructive: 0 72% 51%;
+  --info: 221 83% 53%;
+}
+
+/* Dark theme — derived from the marketing landing page's own dark
+palette (aviara_browserops_landing_v2.html: #0b0e0b background, #c8f36b
+lime accent), so the app's dark mode matches the brand's established
+look instead of inventing a new one. Light stays the default; this is
+opt-in via the sidebar's theme toggle (see theme.js), persisted in
+localStorage. */
+:root[data-theme="dark"] {
+  --background: 120 12% 5%;
+  --foreground: 60 9% 97%;
+  --card: 120 10% 8%;
+  --card-foreground: 60 9% 97%;
+  --primary: 80 85% 68%;
+  --primary-foreground: 120 15% 8%;
+  --secondary: 120 8% 13%;
+  --secondary-foreground: 60 9% 97%;
+  --muted: 120 8% 13%;
+  --muted-foreground: 90 6% 62%;
+  --border: 120 8% 18%;
+  --input: 120 8% 18%;
+  --ring: 80 85% 68%;
+  --success: 142 60% 55%;
+  --warning: 32 90% 62%;
+  --destructive: 0 75% 66%;
+  --info: 221 80% 68%;
+}
+
+* {
+  border-color: hsl(var(--border));
+}
+
+body {
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "Segoe UI", Helvetica, Arial, sans-serif;
+  background-color: hsl(var(--secondary) / 40%);
+  color: hsl(var(--foreground));
+  -webkit-font-smoothing: antialiased;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* Theme-switch micro-transition — every surface that carries a themed
+color fades instead of snapping when the toggle flips. */
+.sc-card,
+.sc-sidebar,
+.sc-input,
+.sc-select,
+.sc-btn,
+.sc-table-wrap thead th,
+.sc-table-wrap tbody td {
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+/* Layout */
+
+.sc-shell {
+  display: flex;
+  height: 100%;
+}
+
+.sc-sidebar {
+  width: 15rem;
+  flex-shrink: 0;
+  background: hsl(var(--card));
+  border-right: 1px solid hsl(var(--border));
+  display: flex;
+  flex-direction: column;
+  padding: 1.25rem 0.75rem;
+  gap: 0.25rem;
+}
+
+.sc-sidebar-brand {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: hsl(var(--foreground));
+  padding: 0 0.5rem 1rem 0.5rem;
+  letter-spacing: -0.01em;
+}
+
+/* Logo + wordmark, replacing the old plain-text brand line. */
+.sc-sidebar-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0 0.5rem 1rem 0.5rem;
+}
+
+.sc-sidebar-logo {
+  height: 1.5rem;
+  width: auto;
+  flex-shrink: 0;
+  transition: transform 0.2s ease;
+}
+
+.sc-sidebar-brand-row:hover .sc-sidebar-logo {
+  transform: scale(1.06);
+}
+
+.sc-sidebar-brand-text {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: hsl(var(--foreground));
+  letter-spacing: -0.01em;
+}
+
+/* Which organization you're currently in — filled in by theme.js's
+initOrgContext() from GET /users/me. Empty (and takes no space) until
+that resolves, so there's no empty-pill flash on load. */
+.sc-sidebar-org-name {
+  font-size: 0.6875rem;
+  color: hsl(var(--muted-foreground));
+  line-height: 1.2;
+}
+
+.sc-sidebar-org-name:empty {
+  display: none;
+}
+
+.sc-sidebar-link {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.5rem 0.625rem;
+  border-radius: calc(var(--radius) - 2px);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  text-decoration: none;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+
+.sc-sidebar-link svg {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+}
+
+.sc-sidebar-link:hover {
+  background: hsl(var(--secondary));
+  color: hsl(var(--foreground));
+  transform: translateX(2px);
+}
+
+.sc-sidebar-link.active {
+  background: hsl(var(--secondary));
+  color: hsl(var(--foreground));
+}
+
+.sc-sidebar-link .num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: 9999px;
+  background: hsl(var(--foreground) / 8%);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.sc-sidebar-link.active .num {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+}
+
+.sc-main {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 1.5rem 2rem;
+}
+
+.sc-page-title {
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: hsl(var(--foreground));
+}
+
+.sc-page-subtitle {
+  font-size: 0.8125rem;
+  color: hsl(var(--muted-foreground));
+  margin-top: 0.125rem;
+}
+
+/* Card */
+
+.sc-card {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.03);
+}
+
+/* Buttons */
+
+.sc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  white-space: nowrap;
+  border-radius: calc(var(--radius) - 2px);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  padding: 0.4rem 0.85rem;
+  transition:
+    background-color 0.12s,
+    opacity 0.12s,
+    transform 0.12s ease,
+    box-shadow 0.12s ease;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.sc-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sc-btn:active:not(:disabled) {
+  transform: translateY(1px) scale(0.98);
+}
+
+.sc-btn-primary {
+  background: hsl(var(--primary));
+  color: hsl(var(--primary-foreground));
+}
+.sc-btn-primary:hover:not(:disabled) {
+  opacity: 0.88;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px hsl(var(--primary) / 25%);
+}
+
+.sc-btn-secondary {
+  background: hsl(var(--secondary));
+  color: hsl(var(--secondary-foreground));
+}
+.sc-btn-secondary:hover:not(:disabled) {
+  background: hsl(var(--border));
+}
+
+.sc-btn-outline {
+  background: hsl(var(--card));
+  border-color: hsl(var(--border));
+  color: hsl(var(--foreground));
+}
+.sc-btn-outline:hover:not(:disabled) {
+  background: hsl(var(--secondary));
+}
+
+.sc-btn-destructive {
+  background: transparent;
+  color: hsl(var(--destructive));
+}
+.sc-btn-destructive:hover:not(:disabled) {
+  background: hsl(var(--destructive) / 10%);
+}
+
+.sc-btn-sm {
+  padding: 0.3rem 0.65rem;
+  font-size: 0.75rem;
+}
+
+/* Inputs */
+
+.sc-input,
+.sc-select {
+  border: 1px solid hsl(var(--input));
+  border-radius: calc(var(--radius) - 2px);
+  padding: 0.4rem 0.65rem;
+  font-size: 0.8125rem;
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+}
+
+.sc-input:focus,
+.sc-select:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px hsl(var(--ring) / 25%);
+  border-color: hsl(var(--ring) / 50%);
+}
+
+.sc-label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+  margin-bottom: 0.25rem;
+}
+
+/* Badges */
+
+.sc-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  padding: 0.1rem 0.55rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  white-space: nowrap;
+}
+
+.sc-badge-success {
+  background: hsl(var(--success) / 12%);
+  color: hsl(var(--success));
+}
+.sc-badge-warning {
+  background: hsl(var(--warning) / 14%);
+  color: hsl(var(--warning));
+}
+.sc-badge-destructive {
+  background: hsl(var(--destructive) / 10%);
+  color: hsl(var(--destructive));
+}
+.sc-badge-info {
+  background: hsl(var(--info) / 10%);
+  color: hsl(var(--info));
+}
+.sc-badge-muted {
+  background: hsl(var(--muted));
+  color: hsl(var(--muted-foreground));
+}
+
+/* Table */
+
+.sc-table-wrap {
+  overflow: auto;
+  max-height: 65vh;
+  /* Confirmed required (2026-11-18): this sits inside a flex-column
+  parent (.sc-main), and flex items default to min-height: auto —
+  they refuse to shrink below their own content's natural height,
+  which silently overrides max-height and makes the whole page scroll
+  instead of this box getting its own internal scrollbar. */
+  min-height: 0;
+}
+
+.sc-table-wrap table {
+  width: 100%;
+  font-size: 0.8125rem;
+  border-collapse: collapse;
+}
+
+.sc-table-wrap thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: left;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: hsl(var(--muted-foreground));
+  background: hsl(var(--secondary) / 95%);
+  padding: 0.55rem 1rem;
+  border-bottom: 1px solid hsl(var(--border));
+  white-space: nowrap;
+}
+
+.sc-table-wrap tbody td {
+  padding: 0.55rem 1rem;
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.sc-table-wrap tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.sc-table-wrap tbody tr.clickable:hover {
+  background: hsl(var(--secondary) / 50%);
+  cursor: pointer;
+}
+
+/* Loading state */
+
+.sc-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 2.5rem 0;
+  color: hsl(var(--muted-foreground));
+}
+
+.sc-spinner {
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 2px solid hsl(var(--border));
+  border-top-color: hsl(var(--primary));
+  border-radius: 9999px;
+  animation: sc-spin 0.7s linear infinite;
+}
+
+@keyframes sc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sc-loading-text {
+  font-size: 0.8125rem;
+}
+
+.out-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 10px 4px 12px;
+  /* border-radius: 999px; */
+  font:
+    500 13px/1 system-ui,
+    sans-serif;
+  letter-spacing: 0.01em;
+  color: #000;
+  background: #fff;
+  /* border: 1.5px solid #000; */
+  box-shadow: 0 1px 1px rgba(160, 159, 159, 0.08);
+}
+
+.ic {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: #000;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sep {
+  width: 1px;
+  height: 16px;
+  background: #e5e5e5;
+  margin: 0 -1px;
+}
+
+.fluid {
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+
+/* Icon buttons — theme toggle, mobile sidebar opener, per-row quick
+actions. Same visual language as .sc-btn-outline, sized for an icon
+only. */
+
+.sc-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: calc(var(--radius) - 2px);
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--card));
+  color: hsl(var(--muted-foreground));
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease, border-color 0.15s ease;
+}
+
+.sc-icon-btn svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.sc-icon-btn:hover {
+  background: hsl(var(--secondary));
+  color: hsl(var(--foreground));
+  transform: scale(1.06);
+}
+
+.sc-icon-btn:active {
+  transform: scale(0.94);
+}
+
+.sc-sidebar-footer {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.sc-sidebar-footer .sc-sidebar-link {
+  flex: 1;
+}
+
+/* Mobile top bar — hidden by default, shown under the sidebar's
+collapse breakpoint (see the media query below). */
+
+.sc-mobile-topbar {
+  display: none;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  background: hsl(var(--card));
+  border-bottom: 1px solid hsl(var(--border));
+}
+
+.sc-mobile-logo {
+  height: 1.375rem;
+  width: auto;
+}
+
+.sc-sidebar-backdrop {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .sc-shell {
+    flex-direction: column;
+  }
+
+  .sc-mobile-topbar {
+    display: flex;
+  }
+
+  .sc-sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 16rem;
+    transform: translateX(-100%);
+    transition: transform 0.25s ease;
+    z-index: 50;
+    box-shadow: 0 0 40px rgb(0 0 0 / 0.2);
+  }
+
+  .sc-sidebar.open {
+    transform: translateX(0);
+  }
+
+  .sc-sidebar-backdrop.open {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgb(0 0 0 / 0.35);
+    z-index: 40;
+  }
+
+  .sc-main {
+    padding: 1rem;
+  }
+}
+
+/* Per-row quick-jump action (Invoices, Workflow Runs -> Live Run,
+pre-filled) — a small icon button that appears on row hover so it
+doesn't visually compete with the row's primary click target. */
+
+.sc-row-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: calc(var(--radius) - 2px);
+  color: hsl(var(--muted-foreground));
+  opacity: 0;
+  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease, transform 0.12s ease;
+}
+
+.sc-row-action svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.sc-table-wrap tbody tr:hover .sc-row-action {
+  opacity: 1;
+}
+
+.sc-row-action:hover {
+  background: hsl(var(--primary) / 12%);
+  color: hsl(var(--primary));
+  transform: scale(1.1);
+}
+
+/* Sparing fade/slide-in for cards on page load — same mechanism as the
+landing page's .reveal (IntersectionObserver flips .visible), applied
+lightly since this is a data-dense dashboard, not a marketing page. */
+
+.sc-reveal {
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.4s ease, transform 0.4s ease;
+}
+
+.sc-reveal.sc-reveal-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
