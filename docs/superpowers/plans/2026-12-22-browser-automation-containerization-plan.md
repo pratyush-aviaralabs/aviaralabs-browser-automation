@@ -307,10 +307,17 @@ crash, no permission error from running as an unmapped UID.
   pinned package lacking a wheel for whatever version the base image
   ships would surface right here, not three tasks later)
 
-Run: `docker run --rm --entrypoint python dealercenter-workflow-worker:smoketest -c "import playwright, sys; print(playwright.__version__); print(sys.version)"`
+Run: `docker run --rm --entrypoint python dealercenter-workflow-worker:smoketest -c "import importlib.metadata, sys; print(importlib.metadata.version('playwright')); print(sys.version)"`
+(`playwright.__version__` doesn't exist as a direct attribute — use
+`importlib.metadata.version(...)` to read the installed package
+version.)
 Expected: `1.55.0`, and a Python version line — compare it against the
-VM's confirmed `3.12.3`; if they differ, that's informational, not
-automatically a blocker, but note it.
+VM's confirmed `3.12.3`.
+
+**Confirmed locally, 2026-12-22**: `1.55.0` and `3.12.3 (main, Aug 14
+2025, 17:47:21) [GCC 13.3.0]` — an exact match with the VM's real venv,
+not just "no wheel-availability problem." The version-mismatch concern
+from the earlier review is fully resolved, not merely informational.
 
 - [ ] **Step 3: Confirm the symlinks resolve correctly against the real,
   live `shared/` directory — AND confirm it's the real code path the
@@ -606,6 +613,26 @@ confirm with `systemctl is-active dealercenter-workflow-worker-docker` →
 git add deploy/deploy.sh
 git commit -m "route the workflow-worker's deploy step through docker compose, tagged per release, before cutover"
 ```
+
+**Two gaps found only by actually running this dry-run on the VM, not by
+reading the plan or the script** — `dealercenter` has no general sudo
+rights (confirmed via the existing sudoers file, scoped to exact
+command strings, not prefixes): (1) `sudo -u dealercenter tee ...`
+inside a script that already runs *as* `dealercenter` fails outright —
+fixed by writing `IMAGE_TAG_FILE` directly, no `sudo` needed since the
+script's own identity already owns that file; (2) narrowing `$SERVICES`
+to three names changed the exact command string
+`sudo systemctl restart $SERVICES` produces, which no longer matched
+the existing sudoers entry (scoped to the old four-service combo) —
+fixed by adding one more additive sudoers rule for the new three-service
+combination, plus a rule for `try-restart` on both workflow-worker
+units (neither `try-restart` nor the Docker unit's name existed in the
+sudoers file before this plan). All three rules live in
+`/etc/sudoers.d/dealercenter-workflow-worker-docker`, confirmed via
+`visudo -c` and `sudo -u dealercenter sudo -l`. Both failures happened
+*before* any live service was touched (`set -euo pipefail` aborted
+cleanly each time) — confirmed via `systemctl is-active` showing zero
+disruption before investigating further.
 
 ---
 
