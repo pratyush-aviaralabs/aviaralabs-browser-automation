@@ -223,6 +223,7 @@ function IntegrationsContent() {
         <button
           type="button"
           className="sc-row-action"
+          style={{ opacity: 1 }}
           title="Revoke"
           aria-label="Revoke"
           disabled={Boolean(key.revoked_at)}
@@ -362,13 +363,11 @@ function IntegrationsContent() {
           <code>X-Webhook-Api-Key</code> header
         </div>
         <div className="flex items-center gap-2 mb-3">
-          <Label htmlFor={newKeyLabelId} className="sr-only">
-            New key label
-          </Label>
           <Input
             id={newKeyLabelId}
             type="text"
             placeholder="Label, e.g. DealerCenter"
+            aria-label="New key label"
             value={newKeyLabel}
             onChange={(event) => setNewKeyLabel(event.target.value)}
           />

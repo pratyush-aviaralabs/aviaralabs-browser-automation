@@ -212,6 +212,20 @@ describe('IntegrationsPage', () => {
     expect(await screen.findByText('DealerCenter')).toBeInTheDocument();
   });
 
+  it('does not render any visible "New key label" text next to the create-key input', async () => {
+    const fetchMock = makeFetchMock();
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<IntegrationsPage />);
+
+    await screen.findByText('Not connected');
+
+    expect(screen.queryByText('New key label')).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Label, e.g. DealerCenter')).toHaveAccessibleName(
+      'New key label',
+    );
+  });
+
   it("revoking a key disables its revoke button after reload", async () => {
     let keysLoaded = 0;
     const fetchMock = vi.fn((url: string, options?: RequestInit) => {
@@ -245,6 +259,7 @@ describe('IntegrationsPage', () => {
     await screen.findByText('DealerCenter');
     const revokeBtn = screen.getByRole('button', { name: 'Revoke' });
     expect(revokeBtn).not.toBeDisabled();
+    expect(revokeBtn).toHaveStyle({ opacity: '1' });
 
     await user.click(revokeBtn);
 
