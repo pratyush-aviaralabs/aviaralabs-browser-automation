@@ -54,4 +54,29 @@ describe('Layout', () => {
     await user.click(screen.getByRole('link', { name: /log out/i }));
     expect(logoutMock).toHaveBeenCalled();
   });
+
+  it('collapses and expands the sidebar via the toggle button, persisting the choice', async () => {
+    const user = userEvent.setup();
+    localStorage.removeItem('sidebar_collapsed');
+    renderLayout('/app-relay/invoices');
+
+    const sidebar = document.querySelector('.sc-sidebar')!;
+    expect(sidebar.className).not.toContain('collapsed');
+
+    await user.click(screen.getByRole('button', { name: /collapse sidebar/i }));
+    expect(sidebar.className).toContain('collapsed');
+    expect(localStorage.getItem('sidebar_collapsed')).toBe('true');
+
+    await user.click(screen.getByRole('button', { name: /expand sidebar/i }));
+    expect(sidebar.className).not.toContain('collapsed');
+    expect(localStorage.getItem('sidebar_collapsed')).toBe('false');
+  });
+
+  it('starts collapsed when sidebar_collapsed=true is already in localStorage', () => {
+    localStorage.setItem('sidebar_collapsed', 'true');
+    renderLayout('/app-relay/invoices');
+
+    expect(document.querySelector('.sc-sidebar')!.className).toContain('collapsed');
+    localStorage.removeItem('sidebar_collapsed');
+  });
 });

@@ -1,0 +1,34 @@
+/* SPA-only additions on top of theme.css (kept byte-identical to the
+backend's copy — see Global Constraints). Desktop sidebar collapse is a
+new feature with no equivalent in the original static pages, so it lives
+here instead of in theme.css. Scoped to the same desktop breakpoint
+theme.css's own mobile-overlay behavior switches at (max-width: 768px) —
+mobile always gets the full-width overlay sidebar, never a collapsed one. */
+
+@media (min-width: 769px) {
+  .sc-sidebar.collapsed {
+    width: 4.5rem;
+  }
+
+  .sc-sidebar.collapsed .sc-sidebar-label,
+  .sc-sidebar.collapsed .sc-sidebar-brand-text,
+  .sc-sidebar.collapsed .sc-sidebar-org-name {
+    display: none;
+  }
+
+  .sc-sidebar.collapsed .sc-sidebar-brand-row {
+    justify-content: center;
+  }
+
+  .sc-sidebar.collapsed .sc-sidebar-link {
+    justify-content: center;
+  }
+
+  .sc-sidebar.collapsed .sc-sidebar-footer {
+    flex-direction: column;
+  }
+}
+
+.sc-sidebar-collapse-toggle {
+  flex-shrink: 0;
+}

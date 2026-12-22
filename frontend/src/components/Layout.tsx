@@ -3,6 +3,8 @@ import { Link, useLocation } from 'react-router-dom';
 import {
   Building2,
   CalendarClock,
+  ChevronLeft,
+  ChevronRight,
   FileText,
   History,
   LogOut,
@@ -46,6 +48,12 @@ export default function Layout({ children }: LayoutProps) {
   const { theme, toggleTheme } = useTheme();
   const [orgName, setOrgName] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  // Desktop-only collapse (icon-only sidebar) — new, no equivalent in the
+  // original static pages. Persisted like the theme preference so it
+  // survives reloads; the mobile overlay toggle above is unaffected.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => localStorage.getItem('sidebar_collapsed') === 'true',
+  );
 
   const logoSrc = theme === 'dark' ? RELAY_LOGO_DARK : RELAY_LOGO_LIGHT;
 
@@ -63,6 +71,14 @@ export default function Layout({ children }: LayoutProps) {
   }, []);
 
   const closeSidebar = () => setSidebarOpen(false);
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      localStorage.setItem('sidebar_collapsed', String(next));
+      return next;
+    });
+  };
 
   const handleLogout = (event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
@@ -85,16 +101,23 @@ export default function Layout({ children }: LayoutProps) {
         className={`sc-sidebar-backdrop${sidebarOpen ? ' open' : ''}`}
         onClick={closeSidebar}
       />
-      <aside className={`sc-sidebar${sidebarOpen ? ' open' : ''}`}>
+      <aside className={`sc-sidebar${sidebarOpen ? ' open' : ''}${sidebarCollapsed ? ' collapsed' : ''}`}>
         <div className="sc-sidebar-brand-row">
           <img className="sc-sidebar-logo" src={logoSrc} alt="Aviara Relay" />
           <div>
             <span className="sc-sidebar-brand-text">Relay</span>
             <div className="sc-sidebar-org-name">{orgName}</div>
           </div>
+          <button
+            className="sc-icon-btn sc-sidebar-collapse-toggle"
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            onClick={toggleSidebarCollapsed}
+          >
+            {sidebarCollapsed ? <ChevronRight /> : <ChevronLeft />}
+          </button>
         </div>
         <a href="/app-relay" className="sc-sidebar-link" onClick={closeSidebar}>
-          <PlayCircle /> Live Run
+          <PlayCircle /> <span className="sc-sidebar-label">Live Run</span>
         </a>
         {NAV_LINKS.map(({ to, label, icon: Icon }) => (
           <Link
@@ -103,12 +126,12 @@ export default function Layout({ children }: LayoutProps) {
             className={`sc-sidebar-link${location.pathname === to ? ' active' : ''}`}
             onClick={closeSidebar}
           >
-            <Icon /> {label}
+            <Icon /> <span className="sc-sidebar-label">{label}</span>
           </Link>
         ))}
         <div className="sc-sidebar-footer">
           <a href="#" onClick={handleLogout} className="sc-sidebar-link">
-            <LogOut /> Log out
+            <LogOut /> <span className="sc-sidebar-label">Log out</span>
           </a>
           <button
             className="sc-icon-btn"
