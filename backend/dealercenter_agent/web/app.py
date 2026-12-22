@@ -102,7 +102,12 @@ async def theme_js():
 
 
 @app.get("/login.html")
+@app.get("/login")
 async def login_page():
+    # Both paths registered: /login is this SPA's own clean URL;
+    # /login.html stays as an alias because Live Run's own, untouched
+    # auth.js hardcodes window.location.href = "/login.html" for its
+    # own 401 handling.
     return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
 
 
@@ -233,7 +238,11 @@ async def index():
 
 
 @app.get("/app-relay/invoices.html")
+@app.get("/app-relay/invoices")
 async def invoices_page():
+    # Both paths registered: the clean one is this SPA's own route;
+    # .html stays as an alias because Live Run's own, untouched sidebar
+    # markup (index.html) hardcodes "/app-relay/invoices.html".
     return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
 
 
@@ -424,21 +433,29 @@ async def get_invoice(invoice_id: int, user: User = Depends(current_active_user)
 
 
 @app.get("/app-relay/workflow-runs.html")
+@app.get("/app-relay/workflow-runs")
 async def workflow_runs_page():
+    # .html alias kept for Live Run's own hardcoded sidebar link — see
+    # invoices_page's comment above.
     return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
 
 
 @app.get("/app-relay/schedulers.html")
+@app.get("/app-relay/schedulers")
 async def schedulers_page():
     return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
 
 
 @app.get("/app-relay/integrations.html")
+@app.get("/app-relay/integrations")
 async def integrations_page():
+    # .html alias also kept because gmail_integration.py's own OAuth
+    # callback redirect target is hardcoded to this literal path.
     return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
 
 
 @app.get("/app-relay/organizations.html")
+@app.get("/app-relay/organizations")
 async def organizations_page():
     return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
 

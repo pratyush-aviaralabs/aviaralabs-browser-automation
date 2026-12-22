@@ -15,6 +15,16 @@ requires_frontend_dist = pytest.mark.skipif(
 
 @requires_frontend_dist
 @pytest.mark.parametrize("path", [
+    # Clean paths — this SPA's own canonical URLs.
+    "/login",
+    "/app-relay/invoices",
+    "/app-relay/workflow-runs",
+    "/app-relay/schedulers",
+    "/app-relay/integrations",
+    "/app-relay/organizations",
+    # .html aliases — kept so Live Run's own untouched hardcoded links
+    # (index.html's sidebar, auth.js's redirect, gmail_integration.py's
+    # OAuth callback target) keep working unchanged.
     "/login.html",
     "/app-relay/invoices.html",
     "/app-relay/workflow-runs.html",

@@ -21,7 +21,7 @@ function hasToken(): boolean {
 // Mirrors auth.js's captureOAuthToken: Google login lands the browser back
 // here with the token as a `?token=` query param (no cookie — the token
 // only ever lives in localStorage). Must run before any route-guard logic
-// decides whether to redirect to /login.html.
+// decides whether to redirect to /login.
 function captureOAuthToken(): void {
   const params = new URLSearchParams(window.location.search);
   const token = params.get('token');
@@ -40,7 +40,7 @@ function captureOAuthToken(): void {
 
 // Module-level run-once guard. Capture must happen before any component
 // renders (a route guard nested under AuthProvider must never see a stale
-// isAuthenticated and redirect to /login.html before the token is
+// isAuthenticated and redirect to /login before the token is
 // captured), but React's render-purity contract forbids relying on a side
 // effect inside a useState lazy initializer: Strict Mode double-invokes it,
 // and it would silently re-run if AuthProvider ever remounted or were used
@@ -66,7 +66,7 @@ export const AuthProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const logout = useCallback(() => {
     localStorage.removeItem('auth_token');
     setIsAuthenticated(false);
-    window.location.href = '/login.html';
+    window.location.href = '/login';
   }, []);
 
   return (

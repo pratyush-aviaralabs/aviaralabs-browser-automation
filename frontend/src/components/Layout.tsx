@@ -25,13 +25,15 @@ interface NavLinkDef {
 
 // Matches the sidebar nav order in today's static pages (e.g.
 // invoices.html lines 30-35). Live Run is intentionally not in this list —
-// it stays a plain <a>, handled separately below.
+// it stays a plain <a>, handled separately below. Paths have no .html
+// suffix (this SPA's own clean URLs); the backend keeps the old .html
+// paths registered as aliases for Live Run's own hardcoded sidebar links.
 const NAV_LINKS: NavLinkDef[] = [
-  { to: '/app-relay/invoices.html', label: 'Invoices', icon: FileText },
-  { to: '/app-relay/workflow-runs.html', label: 'Workflow Runs', icon: History },
-  { to: '/app-relay/schedulers.html', label: 'Schedulers', icon: CalendarClock },
-  { to: '/app-relay/integrations.html', label: 'Integrations', icon: Plug },
-  { to: '/app-relay/organizations.html', label: 'Organizations', icon: Building2 },
+  { to: '/app-relay/invoices', label: 'Invoices', icon: FileText },
+  { to: '/app-relay/workflow-runs', label: 'Workflow Runs', icon: History },
+  { to: '/app-relay/schedulers', label: 'Schedulers', icon: CalendarClock },
+  { to: '/app-relay/integrations', label: 'Integrations', icon: Plug },
+  { to: '/app-relay/organizations', label: 'Organizations', icon: Building2 },
 ];
 
 interface LayoutProps {

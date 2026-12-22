@@ -6,12 +6,12 @@ interface RequireAuthProps {
   children: ReactNode;
 }
 
-// Route guard: redirects to /login.html when there's no valid session.
+// Route guard: redirects to /login when there's no valid session.
 // Task 7's RequireSuperadmin composes with this but is a separate check.
 export default function RequireAuth({ children }: RequireAuthProps) {
   const { isAuthenticated } = useAuth();
   if (!isAuthenticated) {
-    return <Navigate to="/login.html" replace />;
+    return <Navigate to="/login" replace />;
   }
   return <>{children}</>;
 }

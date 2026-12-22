@@ -37,7 +37,7 @@ export const ThemeProvider: FC<{ children: ReactNode }> = ({ children }) => {
     // .sc-reveal-visible is added, which this IntersectionObserver does on
     // first intersection. Every route this app serves is reached via a
     // full browser navigation (login redirects, logout, 401 handling all
-    // use window.location.href, never client-side routing to /login.html),
+    // use window.location.href, never client-side routing to /login),
     // so a single mount-time scan — same as the original's one-shot
     // DOMContentLoaded listener — covers every page load.
     const targets = document.querySelectorAll('.sc-reveal');

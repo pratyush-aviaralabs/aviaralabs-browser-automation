@@ -32,7 +32,7 @@ function renderLayout(initialPath: string) {
 
 describe('Layout', () => {
   it('renders all 6 nav links, with the one matching the current route marked active', () => {
-    renderLayout('/app-relay/invoices.html');
+    renderLayout('/app-relay/invoices');
 
     const invoicesLink = screen.getByRole('link', { name: /invoices/i });
     expect(invoicesLink.className).toBe('sc-sidebar-link active');
@@ -49,7 +49,7 @@ describe('Layout', () => {
 
   it('logout link calls useAuth().logout()', async () => {
     const user = userEvent.setup();
-    renderLayout('/app-relay/invoices.html');
+    renderLayout('/app-relay/invoices');
 
     await user.click(screen.getByRole('link', { name: /log out/i }));
     expect(logoutMock).toHaveBeenCalled();

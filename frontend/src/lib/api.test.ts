@@ -53,7 +53,7 @@ describe('authFetch', () => {
     expect(headers.has('Authorization')).toBe(false);
   });
 
-  it('on a 401 response, clears the token and navigates to /login.html', async () => {
+  it('on a 401 response, clears the token and navigates to /login', async () => {
     mockLocation();
     localStorage.setItem('auth_token', 'abc');
     vi.spyOn(global, 'fetch').mockResolvedValue(
@@ -63,7 +63,7 @@ describe('authFetch', () => {
     await authFetch('/x');
 
     expect(localStorage.getItem('auth_token')).toBeNull();
-    expect(window.location.href).toBe('/login.html');
+    expect(window.location.href).toBe('/login');
   });
 
   it('on a non-401 response, leaves the token and location alone', async () => {

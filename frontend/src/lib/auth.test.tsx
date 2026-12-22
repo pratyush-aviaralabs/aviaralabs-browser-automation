@@ -93,7 +93,7 @@ describe('AuthProvider and useAuth', () => {
     expect(screen.getByText('Authenticated: true')).toBeInTheDocument();
   });
 
-  it('logout() clears the token and navigates to /login.html', async () => {
+  it('logout() clears the token and navigates to /login', async () => {
     mockLocation();
     const user = userEvent.setup();
     localStorage.setItem('auth_token', 'abc');
@@ -110,6 +110,6 @@ describe('AuthProvider and useAuth', () => {
     await user.click(screen.getByRole('button', { name: /logout/i }));
 
     expect(localStorage.getItem('auth_token')).toBeNull();
-    expect(window.location.href).toBe('/login.html');
+    expect(window.location.href).toBe('/login');
   });
 });
