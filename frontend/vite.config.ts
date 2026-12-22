@@ -31,6 +31,15 @@ export default defineConfig({
       // prefix — "/app-relay/invoices.html" etc. are this SPA's own
       // routes and must be served by Vite, not proxied to the backend.
       '^/app-relay($|\\?)': BACKEND_ORIGIN,
+      // Live Run's own static assets — backend-served, not bundled into
+      // this SPA's build (/auth.js is already covered by the /auth prefix
+      // above). Only needed so Live Run itself renders correctly when
+      // reached through this dev server; in production FastAPI serves
+      // every route from one origin, so this gap doesn't exist there.
+      '^/theme\\.css$': BACKEND_ORIGIN,
+      '^/theme\\.js$': BACKEND_ORIGIN,
+      '^/aviara-relay-logo\\.avif$': BACKEND_ORIGIN,
+      '^/aviara-relay-light-logo\\.avif$': BACKEND_ORIGIN,
     },
   },
   test: {
