@@ -1,11 +1,11 @@
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from dealercenter_agent.auth.backend import current_active_user
-from dealercenter_agent.db.models import Base, ROLE_ADMIN, ROLE_SUPERADMIN, Integration, IntegrationCredential, IntegrationWorkflow, Tenant, User
+from dealercenter_agent.db.models import Base, ROLE_ADMIN, ROLE_SUPERADMIN, Integration, IntegrationCredential, IntegrationRun, IntegrationRunStep, IntegrationWorkflow, Tenant, User
 from dealercenter_agent.utils.crypto import encrypt_secret
 from dealercenter_agent.web import integrations_flowhub as integrations_flowhub_module
 from dealercenter_agent.web import run_state as run_state_module
@@ -292,3 +292,70 @@ def test_list_workflows_includes_schedule_so_the_integrations_page_can_show_it(a
     assert rec_after["schedule"]["time_of_day"] == "09:45"
     assert rec_after["schedule"]["timezone"] == "Asia/Kolkata"
     assert rec_after["schedule"]["next_run_at"] is not None
+
+
+def test_list_runs_includes_workflow_identity_or_none_for_connectivity_checks(app, client, db_session):
+    tenant = _make_tenant(db_session)
+    admin = _make_admin(db_session, tenant_id=tenant.id)
+    _acting_as(app, admin)
+    client.put("/integrations/flowhub/workflows/accounting_rec", json={"store_name": "X", "webhook_url": "https://hook.example.com/a"})
+    integration = db_session.scalars(select(Integration).where(Integration.tenant_id == tenant.id, Integration.integration_type == "flowhub")).first()
+    workflow = db_session.scalars(select(IntegrationWorkflow).where(IntegrationWorkflow.integration_id == integration.id)).first()
+    db_session.add(IntegrationRun(integration_id=integration.id, status="success", integration_workflow_id=workflow.id))
+    db_session.add(IntegrationRun(integration_id=integration.id, status="success", integration_workflow_id=None))
+    db_session.commit()
+
+    items = client.get("/integrations/flowhub/runs").json()
+    workflow_run = next(i for i in items if i["workflow_key"] == "accounting_rec")
+    assert workflow_run["display_name"] == "Accounting (Rec)"
+    connectivity_run = next(i for i in items if i["workflow_key"] is None)
+    assert connectivity_run["display_name"] is None
+
+
+def test_run_detail_returns_ordered_steps(app, client, db_session):
+    tenant = _make_tenant(db_session)
+    admin = _make_admin(db_session, tenant_id=tenant.id)
+    _acting_as(app, admin)
+    integration = Integration(tenant_id=tenant.id, integration_type="flowhub", display_name="Flowhub", status="connected")
+    db_session.add(integration)
+    db_session.flush()
+    run = IntegrationRun(integration_id=integration.id, status="success")
+    db_session.add(run)
+    db_session.flush()
+    db_session.add(IntegrationRunStep(integration_run_id=run.id, step_order=1, tool_name="FlowhubLoginTool", status="success", output_json={}, duration_ms=100))
+    db_session.add(IntegrationRunStep(integration_run_id=run.id, step_order=2, tool_name="FlowhubAccountingReportTool", status="success", output_json={"CASH": 1.0}, duration_ms=200))
+    db_session.commit()
+
+    detail = client.get(f"/integrations/flowhub/runs/{run.id}").json()
+    assert [s["tool_name"] for s in detail["steps"]] == ["FlowhubLoginTool", "FlowhubAccountingReportTool"]
+    assert detail["steps"][1]["output_json"] == {"CASH": 1.0}
+
+
+def test_run_detail_handles_a_run_with_no_persisted_steps(app, client, db_session):
+    tenant = _make_tenant(db_session)
+    admin = _make_admin(db_session, tenant_id=tenant.id)
+    _acting_as(app, admin)
+    integration = Integration(tenant_id=tenant.id, integration_type="flowhub", display_name="Flowhub", status="connected")
+    db_session.add(integration)
+    db_session.flush()
+    run = IntegrationRun(integration_id=integration.id, status="success")
+    db_session.add(run)
+    db_session.commit()
+
+    detail = client.get(f"/integrations/flowhub/runs/{run.id}").json()
+    assert detail["steps"] == []
+
+
+def test_run_detail_404s_for_a_run_belonging_to_another_tenant(app, client, db_session):
+    other_tenant = _make_tenant(db_session, name="Other")
+    other_integration = Integration(tenant_id=other_tenant.id, integration_type="flowhub", display_name="Flowhub", status="connected")
+    db_session.add(other_integration)
+    db_session.flush()
+    other_run = IntegrationRun(integration_id=other_integration.id, status="success")
+    db_session.add(other_run)
+    db_session.commit()
+
+    admin = _make_admin(db_session, tenant_id=_make_tenant(db_session).id)
+    _acting_as(app, admin)
+    response = client.get(f"/integrations/flowhub/runs/{other_run.id}")
+    assert response.status_code == 404

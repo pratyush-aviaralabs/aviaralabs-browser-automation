@@ -15,7 +15,7 @@ from ..auth.backend import require_admin_or_above
 from ..auth.tenancy import effective_tenant_id
 from ..config import DBConfig
 from ..db.engine import get_session_factory
-from ..db.models import Integration, IntegrationCredential, IntegrationRun, IntegrationWorkflow, IntegrationWorkflowSchedule, OutboundWebhook, User
+from ..db.models import Integration, IntegrationCredential, IntegrationRun, IntegrationRunStep, IntegrationWorkflow, IntegrationWorkflowSchedule, OutboundWebhook, User
 from ..integrations.jobs import process_integration_run
 from ..integrations.live_runner import run_flowhub_pipeline
 from ..queue.connection import get_flowhub_run_queue
@@ -195,6 +195,11 @@ def flowhub_list_runs(actor: User = Depends(require_admin_or_above)):
         runs = session.scalars(
             select(IntegrationRun).where(IntegrationRun.integration_id == integration.id).order_by(IntegrationRun.id.desc())
         ).all()
+        workflows_by_id = {
+            w.id: w for w in session.scalars(
+                select(IntegrationWorkflow).where(IntegrationWorkflow.integration_id == integration.id)
+            ).all()
+        }
         return [
             {
                 "id": r.id,
@@ -203,9 +208,46 @@ def flowhub_list_runs(actor: User = Depends(require_admin_or_above)):
                 "finished_at": r.finished_at,
                 "failure_reason": r.failure_reason,
                 "webhook_delivered": r.webhook_delivered,
+                "workflow_key": workflows_by_id[r.integration_workflow_id].workflow_key if r.integration_workflow_id in workflows_by_id else None,
+                "display_name": workflows_by_id[r.integration_workflow_id].display_name if r.integration_workflow_id in workflows_by_id else None,
             }
             for r in runs
         ]
+
+
+@router.get("/integrations/flowhub/runs/{run_id}")
+def flowhub_get_run(run_id: int, actor: User = Depends(require_admin_or_above)):
+    tenant_id = _require_effective_tenant_id(actor)
+    with _SESSION_FACTORY() as session:
+        integration = session.scalars(
+            select(Integration).where(Integration.tenant_id == tenant_id, Integration.integration_type == INTEGRATION_TYPE)
+        ).first()
+        run = session.get(IntegrationRun, run_id) if integration is not None else None
+        if run is None or run.integration_id != integration.id:
+            raise HTTPException(404, "Run not found")
+
+        workflow = session.get(IntegrationWorkflow, run.integration_workflow_id) if run.integration_workflow_id else None
+        steps = session.scalars(
+            select(IntegrationRunStep).where(IntegrationRunStep.integration_run_id == run.id).order_by(IntegrationRunStep.step_order)
+        ).all()
+        return {
+            "id": run.id,
+            "workflow_key": workflow.workflow_key if workflow else None,
+            "display_name": workflow.display_name if workflow else None,
+            "status": run.status,
+            "steps": [
+                {
+                    "step_order": s.step_order,
+                    "tool_name": s.tool_name,
+                    "status": s.status,
+                    "output_json": s.output_json,
+                    "duration_ms": s.duration_ms,
+                    "started_at": s.started_at,
+                    "finished_at": s.finished_at,
+                }
+                for s in steps
+            ],
+        }
 
 
 @router.post("/integrations/flowhub/live-run", response_model=FlowhubLiveRunResponse)
