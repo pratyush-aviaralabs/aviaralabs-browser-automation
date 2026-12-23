@@ -334,103 +334,15 @@ describe('IntegrationsPage', () => {
     });
   });
 
-  it('lets an admin configure the accounting_rec workflow webhook and schedule', async () => {
-    let workflows: unknown[] = [];
+  it('no longer renders per-workflow config/schedule forms, only credentials and the connectivity check', async () => {
+    // Confirmed (2026-12-24): workflow config (store/webhook) and
+    // schedule (time of day/timezone) moved to the Workflows and
+    // Schedulers pages respectively — this page keeps only credentials
+    // and the integration-wide connectivity check ("Run now").
     const fetchMock = vi.fn((url: string, options?: RequestInit) => {
       const method = options?.method ?? 'GET';
       if (url === GMAIL_STATUS && method === 'GET') return jsonResponse(403, {});
       if (url === FLOWHUB_STATUS && method === 'GET') return jsonResponse(200, { configured: true, webhook_configured: false, username: 'a@acme.com' });
-      if (url === FLOWHUB_WORKFLOWS && method === 'GET') return jsonResponse(200, workflows);
-      if (url === `${FLOWHUB_WORKFLOWS}/accounting_rec` && method === 'PUT') {
-        workflows = [
-          {
-            workflow_key: 'accounting_rec',
-            display_name: 'Accounting (Rec)',
-            report_type: 'REC',
-            store_name: 'Strawberry Fields - DTC',
-            webhook_url: 'https://hook.example.com/a',
-            is_active: true,
-          },
-        ];
-        return jsonResponse(200, { workflow_key: 'accounting_rec' });
-      }
-      if (url === `${FLOWHUB_WORKFLOWS}/accounting_rec/schedule` && method === 'PUT') {
-        return jsonResponse(200, { next_run_at: '2026-12-24T06:00:00' });
-      }
-      return jsonResponse(200, {});
-    });
-    vi.stubGlobal('fetch', fetchMock);
-
-    render(<IntegrationsPage />);
-    const { user } = await openTile('Flowhub');
-
-    await user.type(screen.getByLabelText('Rec Store Name'), 'Strawberry Fields - DTC');
-    await user.type(screen.getByLabelText('Rec Webhook URL'), 'https://hook.example.com/a');
-    await user.click(screen.getByRole('button', { name: 'Save Rec Workflow' }));
-    await screen.findByText('Rec workflow saved.');
-
-    await user.type(screen.getByLabelText('Rec Time of Day'), '06:00');
-    await user.type(screen.getByLabelText('Rec Timezone'), 'America/Denver');
-    await user.click(screen.getByRole('button', { name: 'Save Rec Schedule' }));
-
-    await screen.findByText(/Next run:/);
-
-    const putCall = fetchMock.mock.calls.find(
-      (call) => (call as FetchCall)[0] === `${FLOWHUB_WORKFLOWS}/accounting_rec` && (call as FetchCall)[1]?.method === 'PUT',
-    ) as FetchCall | undefined;
-    expect(putCall).toBeTruthy();
-    expect(JSON.parse(putCall![1]!.body as string)).toEqual({
-      store_name: 'Strawberry Fields - DTC',
-      webhook_url: 'https://hook.example.com/a',
-      signing_secret: undefined,
-    });
-
-    const schedulePutCall = fetchMock.mock.calls.find(
-      (call) => (call as FetchCall)[0] === `${FLOWHUB_WORKFLOWS}/accounting_rec/schedule` && (call as FetchCall)[1]?.method === 'PUT',
-    ) as FetchCall | undefined;
-    expect(schedulePutCall).toBeTruthy();
-    expect(JSON.parse(schedulePutCall![1]!.body as string)).toEqual({
-      frequency_unit: 'DAY',
-      time_of_day: '06:00',
-      timezone: 'America/Denver',
-    });
-
-    // Both Rec and Med sections render, using only the two known
-    // workflow_key values — never a client-constructible arbitrary key.
-    expect(screen.getByLabelText('Med Store Name')).toBeInTheDocument();
-  });
-
-  it('shows an already-configured schedule on load instead of blank Time of Day/Timezone fields', async () => {
-    // Confirmed live (2026-12-24): a schedule set directly on the backend
-    // (outside this form) rendered as blank "--:--"/empty fields on page
-    // load, even though the scheduler was honoring it — the list
-    // endpoint's response just never got read into form state.
-    const fetchMock = vi.fn((url: string, options?: RequestInit) => {
-      const method = options?.method ?? 'GET';
-      if (url === GMAIL_STATUS && method === 'GET') return jsonResponse(403, {});
-      if (url === FLOWHUB_STATUS && method === 'GET') return jsonResponse(200, { configured: true, webhook_configured: false, username: 'a@acme.com' });
-      if (url === FLOWHUB_WORKFLOWS && method === 'GET') {
-        return jsonResponse(200, [
-          {
-            workflow_key: 'accounting_rec',
-            display_name: 'Accounting (Rec)',
-            report_type: 'REC',
-            store_name: 'Strawberry Fields - DTC',
-            webhook_url: 'https://hook.example.com/a',
-            is_active: true,
-            schedule: { frequency_unit: 'DAY', time_of_day: '09:45', timezone: 'Asia/Kolkata', next_run_at: '2026-12-24T04:15:00', is_active: true },
-          },
-          {
-            workflow_key: 'accounting_med',
-            display_name: 'Accounting (Med)',
-            report_type: 'MED',
-            store_name: 'Strawberry Fields - DTC',
-            webhook_url: 'https://hook.example.com/b',
-            is_active: true,
-            schedule: { frequency_unit: 'DAY', time_of_day: '09:50', timezone: 'Asia/Kolkata', next_run_at: '2026-12-24T04:20:00', is_active: true },
-          },
-        ]);
-      }
       return jsonResponse(200, {});
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -438,9 +350,17 @@ describe('IntegrationsPage', () => {
     render(<IntegrationsPage />);
     await openTile('Flowhub');
 
-    expect(await screen.findByLabelText('Rec Time of Day')).toHaveValue('09:45');
-    expect(screen.getByLabelText('Rec Timezone')).toHaveValue('Asia/Kolkata');
-    expect(screen.getByLabelText('Med Time of Day')).toHaveValue('09:50');
-    expect(screen.getByLabelText('Med Timezone')).toHaveValue('Asia/Kolkata');
+    expect(screen.queryByLabelText('Rec Store Name')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Rec Webhook URL')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Rec Time of Day')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Rec Timezone')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Med Store Name')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Med Time of Day')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save Rec Workflow' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save Rec Schedule' })).not.toBeInTheDocument();
+
+    // Credentials and the connectivity check stay.
+    expect(screen.getByLabelText('Flowhub Username')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /run now/i })).toBeInTheDocument();
   });
 });

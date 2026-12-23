@@ -6,7 +6,6 @@ import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import Label from '../components/ui/Label';
-import Select from '../components/ui/Select';
 import Card from '../components/ui/Card';
 
 interface GmailStatus {
@@ -27,24 +26,6 @@ interface FlowhubStatus {
   configured: boolean;
   username?: string | null;
   webhook_configured: boolean;
-}
-
-interface FlowhubWorkflowSchedule {
-  frequency_unit: string;
-  time_of_day: string;
-  timezone: string;
-  next_run_at: string | null;
-  is_active: boolean;
-}
-
-interface FlowhubWorkflow {
-  workflow_key: string;
-  display_name: string;
-  report_type: string;
-  store_name: string;
-  webhook_url: string;
-  is_active: boolean;
-  schedule: FlowhubWorkflowSchedule | null;
 }
 
 interface WebhookKey {
@@ -87,16 +68,6 @@ function IntegrationsContent() {
   const flowhubPasswordId = useId();
   const flowhubWebhookUrlId = useId();
   const flowhubWebhookSecretId = useId();
-  const recStoreNameId = useId();
-  const recWebhookUrlId = useId();
-  const recSigningSecretId = useId();
-  const recTimeOfDayId = useId();
-  const recTimezoneId = useId();
-  const medStoreNameId = useId();
-  const medWebhookUrlId = useId();
-  const medSigningSecretId = useId();
-  const medTimeOfDayId = useId();
-  const medTimezoneId = useId();
 
   // Resolved via the same gmail/status 403-check the page used to gate
   // itself with entirely — now it only hides the superadmin-only
@@ -129,28 +100,6 @@ function IntegrationsContent() {
   const flowhubWebhookSavedTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
   const [flowhubRunning, setFlowhubRunning] = useState(false);
   const [flowhubRunResult, setFlowhubRunResult] = useState<string | null>(null);
-
-  // Report-workflow config (accounting_rec / accounting_med) — one
-  // frequency unit, DAY, covers the real use case (a fixed daily
-  // pull); the backend supports HOUR/WEEK/MONTH too, but this form
-  // only exposes what the design actually asks for.
-  const [recStoreName, setRecStoreName] = useState('');
-  const [recWebhookUrl, setRecWebhookUrl] = useState('');
-  const [recSigningSecret, setRecSigningSecret] = useState('');
-  const [recWorkflowSaved, setRecWorkflowSaved] = useState(false);
-  const recWorkflowSavedTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
-  const [recTimeOfDay, setRecTimeOfDay] = useState('');
-  const [recTimezone, setRecTimezone] = useState('');
-  const [recNextRunAt, setRecNextRunAt] = useState<string | null>(null);
-
-  const [medStoreName, setMedStoreName] = useState('');
-  const [medWebhookUrl, setMedWebhookUrl] = useState('');
-  const [medSigningSecret, setMedSigningSecret] = useState('');
-  const [medWorkflowSaved, setMedWorkflowSaved] = useState(false);
-  const medWorkflowSavedTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
-  const [medTimeOfDay, setMedTimeOfDay] = useState('');
-  const [medTimezone, setMedTimezone] = useState('');
-  const [medNextRunAt, setMedNextRunAt] = useState<string | null>(null);
 
   const [webhookCopied, setWebhookCopied] = useState(false);
   const webhookCopiedTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
@@ -191,40 +140,12 @@ function IntegrationsContent() {
     setFlowhubStatus(data);
   }, []);
 
-  const loadFlowhubWorkflows = useCallback(async () => {
-    const response = await authFetch('/integrations/flowhub/workflows');
-    if (!response.ok) return;
-    const data: FlowhubWorkflow[] = await response.json();
-    if (!Array.isArray(data)) return;
-    const rec = data.find((w) => w.workflow_key === 'accounting_rec');
-    if (rec) {
-      setRecStoreName(rec.store_name);
-      setRecWebhookUrl(rec.webhook_url);
-      if (rec.schedule) {
-        setRecTimeOfDay(rec.schedule.time_of_day);
-        setRecTimezone(rec.schedule.timezone);
-        setRecNextRunAt(rec.schedule.next_run_at);
-      }
-    }
-    const med = data.find((w) => w.workflow_key === 'accounting_med');
-    if (med) {
-      setMedStoreName(med.store_name);
-      setMedWebhookUrl(med.webhook_url);
-      if (med.schedule) {
-        setMedTimeOfDay(med.schedule.time_of_day);
-        setMedTimezone(med.schedule.timezone);
-        setMedNextRunAt(med.schedule.next_run_at);
-      }
-    }
-  }, []);
-
   useEffect(() => {
     loadGmailStatus();
     loadDcStatus();
     loadWebhookKeys();
     loadFlowhubStatus();
-    loadFlowhubWorkflows();
-  }, [loadGmailStatus, loadDcStatus, loadWebhookKeys, loadFlowhubStatus, loadFlowhubWorkflows]);
+  }, [loadGmailStatus, loadDcStatus, loadWebhookKeys, loadFlowhubStatus]);
 
   const handleGmailConnect = () => {
     // A plain navigation can't carry a custom Authorization header — the
@@ -343,63 +264,6 @@ function IntegrationsContent() {
     }
   };
 
-  const handleRecWorkflowSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const response = await authFetch('/integrations/flowhub/workflows/accounting_rec', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ store_name: recStoreName, webhook_url: recWebhookUrl, signing_secret: recSigningSecret || undefined }),
-    });
-    if (response.ok) {
-      setRecSigningSecret('');
-      setRecWorkflowSaved(true);
-      clearTimeout(recWorkflowSavedTimeoutRef.current);
-      recWorkflowSavedTimeoutRef.current = setTimeout(() => setRecWorkflowSaved(false), 2500);
-      await loadFlowhubWorkflows();
-    }
-  };
-
-  const handleMedWorkflowSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const response = await authFetch('/integrations/flowhub/workflows/accounting_med', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ store_name: medStoreName, webhook_url: medWebhookUrl, signing_secret: medSigningSecret || undefined }),
-    });
-    if (response.ok) {
-      setMedSigningSecret('');
-      setMedWorkflowSaved(true);
-      clearTimeout(medWorkflowSavedTimeoutRef.current);
-      medWorkflowSavedTimeoutRef.current = setTimeout(() => setMedWorkflowSaved(false), 2500);
-      await loadFlowhubWorkflows();
-    }
-  };
-
-  const handleRecScheduleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const response = await authFetch('/integrations/flowhub/workflows/accounting_rec/schedule', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ frequency_unit: 'DAY', time_of_day: recTimeOfDay, timezone: recTimezone }),
-    });
-    if (response.ok) {
-      const data = await response.json();
-      setRecNextRunAt(data.next_run_at);
-    }
-  };
-
-  const handleMedScheduleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const response = await authFetch('/integrations/flowhub/workflows/accounting_med/schedule', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ frequency_unit: 'DAY', time_of_day: medTimeOfDay, timezone: medTimezone }),
-    });
-    if (response.ok) {
-      const data = await response.json();
-      setMedNextRunAt(data.next_run_at);
-    }
-  };
 
   const handleFlowhubRun = async () => {
     setFlowhubRunning(true);
@@ -734,179 +598,6 @@ function IntegrationsContent() {
               )}
             </div>
 
-            <div className="text-xs mt-4 mb-1" style={{ color: 'hsl(var(--muted-foreground))' }}>
-              Report workflows — each pulls Accounting figures + a Category Sales CSV for one store/type, on a daily schedule.
-            </div>
-
-            <div className="mt-2 p-3 rounded" style={{ border: '1px solid hsl(var(--border))' }}>
-              <div className="font-medium text-sm mb-2">Accounting (Rec)</div>
-              <form className="flex items-end gap-3 flex-wrap" onSubmit={handleRecWorkflowSubmit}>
-                <div>
-                  <Label htmlFor={recStoreNameId}>Rec Store Name</Label>
-                  <Input
-                    id={recStoreNameId}
-                    name="rec-store-name"
-                    type="text"
-                    required
-                    value={recStoreName}
-                    onChange={(event) => setRecStoreName(event.target.value)}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor={recWebhookUrlId}>Rec Webhook URL</Label>
-                  <Input
-                    id={recWebhookUrlId}
-                    name="rec-webhook-url"
-                    type="text"
-                    required
-                    value={recWebhookUrl}
-                    onChange={(event) => setRecWebhookUrl(event.target.value)}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor={recSigningSecretId}>Rec Signing secret (optional)</Label>
-                  <Input
-                    id={recSigningSecretId}
-                    name="rec-signing-secret"
-                    type="password"
-                    value={recSigningSecret}
-                    onChange={(event) => setRecSigningSecret(event.target.value)}
-                  />
-                </div>
-                <Button type="submit" size="sm">
-                  Save Rec Workflow
-                </Button>
-              </form>
-              {recWorkflowSaved && (
-                <div className="text-xs mt-2" style={{ color: 'hsl(var(--success))' }}>
-                  Rec workflow saved.
-                </div>
-              )}
-
-              <form className="flex items-end gap-3 flex-wrap mt-3" onSubmit={handleRecScheduleSubmit}>
-                <div>
-                  <Label htmlFor={`${recStoreNameId}-frequency`}>Rec Frequency</Label>
-                  <Select id={`${recStoreNameId}-frequency`} name="rec-frequency" value="DAY" disabled>
-                    <option value="DAY">Daily</option>
-                  </Select>
-                </div>
-                <div>
-                  <Label htmlFor={recTimeOfDayId}>Rec Time of Day</Label>
-                  <Input
-                    id={recTimeOfDayId}
-                    name="rec-time-of-day"
-                    type="time"
-                    required
-                    value={recTimeOfDay}
-                    onChange={(event) => setRecTimeOfDay(event.target.value)}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor={recTimezoneId}>Rec Timezone</Label>
-                  <Input
-                    id={recTimezoneId}
-                    name="rec-timezone"
-                    type="text"
-                    required
-                    value={recTimezone}
-                    onChange={(event) => setRecTimezone(event.target.value)}
-                  />
-                </div>
-                <Button type="submit" size="sm" variant="secondary">
-                  Save Rec Schedule
-                </Button>
-              </form>
-              {recNextRunAt && (
-                <div className="text-xs mt-2" style={{ color: 'hsl(var(--muted-foreground))' }}>
-                  Next run: {new Date(recNextRunAt).toLocaleString()}
-                </div>
-              )}
-            </div>
-
-            <div className="mt-3 p-3 rounded" style={{ border: '1px solid hsl(var(--border))' }}>
-              <div className="font-medium text-sm mb-2">Accounting (Med)</div>
-              <form className="flex items-end gap-3 flex-wrap" onSubmit={handleMedWorkflowSubmit}>
-                <div>
-                  <Label htmlFor={medStoreNameId}>Med Store Name</Label>
-                  <Input
-                    id={medStoreNameId}
-                    name="med-store-name"
-                    type="text"
-                    required
-                    value={medStoreName}
-                    onChange={(event) => setMedStoreName(event.target.value)}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor={medWebhookUrlId}>Med Webhook URL</Label>
-                  <Input
-                    id={medWebhookUrlId}
-                    name="med-webhook-url"
-                    type="text"
-                    required
-                    value={medWebhookUrl}
-                    onChange={(event) => setMedWebhookUrl(event.target.value)}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor={medSigningSecretId}>Med Signing secret (optional)</Label>
-                  <Input
-                    id={medSigningSecretId}
-                    name="med-signing-secret"
-                    type="password"
-                    value={medSigningSecret}
-                    onChange={(event) => setMedSigningSecret(event.target.value)}
-                  />
-                </div>
-                <Button type="submit" size="sm">
-                  Save Med Workflow
-                </Button>
-              </form>
-              {medWorkflowSaved && (
-                <div className="text-xs mt-2" style={{ color: 'hsl(var(--success))' }}>
-                  Med workflow saved.
-                </div>
-              )}
-
-              <form className="flex items-end gap-3 flex-wrap mt-3" onSubmit={handleMedScheduleSubmit}>
-                <div>
-                  <Label htmlFor={`${medStoreNameId}-frequency`}>Med Frequency</Label>
-                  <Select id={`${medStoreNameId}-frequency`} name="med-frequency" value="DAY" disabled>
-                    <option value="DAY">Daily</option>
-                  </Select>
-                </div>
-                <div>
-                  <Label htmlFor={medTimeOfDayId}>Med Time of Day</Label>
-                  <Input
-                    id={medTimeOfDayId}
-                    name="med-time-of-day"
-                    type="time"
-                    required
-                    value={medTimeOfDay}
-                    onChange={(event) => setMedTimeOfDay(event.target.value)}
-                  />
-                </div>
-                <div>
-                  <Label htmlFor={medTimezoneId}>Med Timezone</Label>
-                  <Input
-                    id={medTimezoneId}
-                    name="med-timezone"
-                    type="text"
-                    required
-                    value={medTimezone}
-                    onChange={(event) => setMedTimezone(event.target.value)}
-                  />
-                </div>
-                <Button type="submit" size="sm" variant="secondary">
-                  Save Med Schedule
-                </Button>
-              </form>
-              {medNextRunAt && (
-                <div className="text-xs mt-2" style={{ color: 'hsl(var(--muted-foreground))' }}>
-                  Next run: {new Date(medNextRunAt).toLocaleString()}
-                </div>
-              )}
-            </div>
           </IntegrationTile>
         </div>
       </Card>
