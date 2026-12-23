@@ -8,6 +8,7 @@ from typing import Callable, Iterator
 
 from playwright.sync_api import Page, sync_playwright
 
+from ..config import BrowserConfig
 from .base import BrowserDriver
 
 # Confirmed required (2026-12-15): browser.close() has no built-in
@@ -221,6 +222,16 @@ class PlaywrightDriver(BrowserDriver):
             self._locator(trigger_selector).first.click()
         fc_info.value.set_files(file_path)
 
+    def download_via_click(self, selector: str, timeout_ms: int = 30000) -> tuple[str, bytes]:
+        with self.page.expect_download(timeout=timeout_ms) as download_info:
+            self._locator(selector).first.click()
+        download = download_info.value
+        return download.suggested_filename, Path(download.path()).read_bytes()
+
+    def select_option_prefix(self, trigger_selector: str, option_text_prefix: str) -> None:
+        self._locator(trigger_selector).first.click()
+        self._scope().get_by_text(option_text_prefix, exact=False).first.click()
+
     def get_text(self, selector: str) -> str:
         return self._locator(selector).first.inner_text()
 
@@ -343,6 +354,18 @@ def _close_with_timeout(
     return not timed_out.is_set()
 
 
+def _build_proxy_config() -> dict | None:
+    cfg = BrowserConfig()
+    if not cfg.proxy_server:
+        return None
+    proxy: dict = {"server": cfg.proxy_server}
+    if cfg.proxy_username:
+        proxy["username"] = cfg.proxy_username
+    if cfg.proxy_password:
+        proxy["password"] = cfg.proxy_password
+    return proxy
+
+
 @contextmanager
 def create_playwright_driver(
     headless: bool = True, storage_state: dict | None = None
@@ -365,7 +388,7 @@ def create_playwright_driver(
     # even called.
     pre_launch_pids = _descendant_pids(own_pid)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=headless)
+        browser = pw.chromium.launch(headless=headless, proxy=_build_proxy_config())
         context = (
             browser.new_context(storage_state=storage_state, viewport=viewport)
             if storage_state

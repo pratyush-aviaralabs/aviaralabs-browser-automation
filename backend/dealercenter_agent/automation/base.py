@@ -147,6 +147,25 @@ class BrowserDriver(ABC):
         ...
 
     @abstractmethod
+    def download_via_click(self, selector: str, timeout_ms: int = 30000) -> tuple[str, bytes]:
+        """Clicks selector and waits for the resulting browser download;
+        returns (suggested_filename, file_bytes). Never writes to a
+        permanent path itself."""
+        ...
+
+    @abstractmethod
+    def select_option_prefix(self, trigger_selector: str, option_text_prefix: str) -> None:
+        """Like select_option, but matches the option whose text STARTS
+        WITH option_text_prefix rather than an exact match. Required for
+        Mantine comboboxes whose already-selected option's rendered text
+        carries a trailing checkmark glyph (confirmed live 2026-12-23,
+        e.g. "Strawberry Fields - DTC\\ncheck") — an exact-text match
+        would find nothing to click in that state. select_option's
+        existing exact=True behavior is left unchanged for its current
+        callers (DealerCenter's Category select has no such suffix)."""
+        ...
+
+    @abstractmethod
     def get_text(self, selector: str) -> str: ...
 
     @abstractmethod

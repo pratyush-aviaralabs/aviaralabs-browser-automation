@@ -83,3 +83,18 @@ def test_upload_via_button_triggers_file_chooser(playwright_page, file_input_fix
     driver.goto(file_input_fixture_url)
     driver.upload_via_button("#browse", str(pdf))
     assert playwright_page.evaluate("window.__uploaded_name__") == "invoice.pdf"
+
+
+def test_download_via_click_returns_filename_and_bytes(playwright_page, download_link_fixture_url):
+    driver = PlaywrightDriver(playwright_page)
+    driver.goto(download_link_fixture_url)
+    filename, data = driver.download_via_click("#dl")
+    assert filename == "report.csv"
+    assert data == b"category,amount\nFlower,100.00\n"
+
+
+def test_select_option_prefix_matches_despite_checkmark_suffix(playwright_page, checkmark_combobox_fixture_url):
+    driver = PlaywrightDriver(playwright_page)
+    driver.goto(checkmark_combobox_fixture_url)
+    driver.select_option_prefix("#trigger", "Strawberry Fields - DTC")
+    assert playwright_page.evaluate("document.getElementById('trigger').textContent") == "picked"

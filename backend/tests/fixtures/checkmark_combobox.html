@@ -1,0 +1,12 @@
+<!doctype html>
+<html>
+<body>
+  <!-- Minimal stand-in for a Mantine single-select whose currently
+    selected option renders with a trailing checkmark glyph's own
+    text appended (confirmed live 2026-12-23 against the real
+    Flowhub Store/Type selects), e.g. "Strawberry Fields - DTC\ncheck". -->
+  <button id="trigger" onclick="document.getElementById('opt').style.display='block'">open</button>
+  <div id="opt" role="option" style="display:none" onclick="document.getElementById('trigger').textContent='picked'">Strawberry Fields - DTC
+check</div>
+</body>
+</html>

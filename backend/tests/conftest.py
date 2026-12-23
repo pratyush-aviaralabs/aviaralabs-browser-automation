@@ -65,3 +65,13 @@ def modal_with_decoy_close_button_fixture_url() -> str:
 @pytest.fixture
 def modal_covering_trust_browser_button_fixture_url() -> str:
     return (FIXTURES_DIR / "modal_covering_trust_browser_button.html").as_uri()
+
+
+@pytest.fixture
+def download_link_fixture_url() -> str:
+    return (FIXTURES_DIR / "download_link.html").as_uri()
+
+
+@pytest.fixture
+def checkmark_combobox_fixture_url() -> str:
+    return (FIXTURES_DIR / "checkmark_combobox.html").as_uri()
