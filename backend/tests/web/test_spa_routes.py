@@ -47,6 +47,12 @@ def test_live_run_route_is_unchanged():
     assert 'id="root"' not in resp.text  # still the old static index.html, untouched
 
 
+def test_root_redirects_to_app_relay():
+    resp = client.get("/", follow_redirects=False)
+    assert resp.status_code == 307
+    assert resp.headers["location"] == "/app-relay"
+
+
 @requires_frontend_dist
 def test_favicon_svg_is_served():
     # frontend/dist/favicon.svg exists in this checkout (built by

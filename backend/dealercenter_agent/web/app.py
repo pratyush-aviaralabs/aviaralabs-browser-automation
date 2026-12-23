@@ -13,7 +13,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, or_, select
 
@@ -229,7 +229,14 @@ async def _safe_send(ws: WebSocket, payload: dict) -> None:
 
 @app.get("/")
 async def landing_page():
-    return _no_cache_file(STATIC_DIR / "aviara_browserops_landing_v2.html", "text/html")
+    # The domain itself is now the product's entry point, not a marketing
+    # splash — redirect straight into the app. Live Run's own requireAuth()
+    # (auth.js) bounces an unauthenticated visitor to /login from there, so
+    # this doesn't need its own auth check. 307 (temporary, method-
+    # preserving) rather than 301/308, matching gmail_integration.py's own
+    # redirect convention — easy to point elsewhere later without browsers
+    # having permanently cached a 301.
+    return RedirectResponse("/app-relay", status_code=307)
 
 
 @app.get("/app-relay")
