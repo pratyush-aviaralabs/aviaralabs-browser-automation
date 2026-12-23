@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { Ban } from 'lucide-react';
+import { Ban, Car, CheckCircle2, Mail, Plug, Sparkles, Wand2, Webhook } from 'lucide-react';
 import { authFetch } from '../lib/api';
 import RequireSuperadmin from '../components/RequireSuperadmin';
 import DataTable, { type Column } from '../components/ui/DataTable';
@@ -46,24 +46,28 @@ function keyStatus(key: WebhookKey): string {
 
 const WEBHOOK_URL = `${window.location.origin}/webhooks/invoices`;
 
-// Ported from backend/dealercenter_agent/web/static/integrations.html (markup
-// lines 48-107, script lines 112-297): same four cards (Gmail connection,
-// DealerCenter credentials, webhook URL, webhook API keys), same endpoints,
-// same create/revoke flow. The webhook-key card's own 403-hiding (lines
-// 262-268) is dropped — RequireSuperadmin now gates the whole page, per the
-// plan's Global Constraints (the backend 403s the entire Integrations
-// surface, not just the webhook-key endpoints), so that check is redundant.
+// Visual redesign of the original four-card layout (same endpoints, same
+// create/revoke/connect flow — see git history for the prior, plainer
+// version) into a tile-based "Connected Integrations" grid plus a unified
+// Webhooks card, matching a design reference. Deliberately real, not
+// decorative: only Gmail and DealerCenter are actual integrations this
+// app has, and the Webhooks section describes the real inbound model
+// (external senders POST to one URL, authenticated by an API key) rather
+// than the outbound "event triggers" a generic integrations mockup
+// usually shows.
 function IntegrationsContent() {
   const usernameId = useId();
   const passwordId = useId();
   const newKeyLabelId = useId();
 
   const [gmailStatus, setGmailStatus] = useState<GmailStatus | null>(null);
+  const [gmailExpanded, setGmailExpanded] = useState(false);
   const [gmailTesting, setGmailTesting] = useState(false);
   const [gmailTestResult, setGmailTestResult] = useState<string | null>(null);
   const [gmailDisconnecting, setGmailDisconnecting] = useState(false);
 
   const [dcStatus, setDcStatus] = useState<DcCredsStatus | null>(null);
+  const [dcExpanded, setDcExpanded] = useState(false);
   const [dcUsername, setDcUsername] = useState('');
   const [dcPassword, setDcPassword] = useState('');
   const [dcSaved, setDcSaved] = useState(false);
@@ -191,6 +195,8 @@ function IntegrationsContent() {
     await loadWebhookKeys();
   };
 
+  const connectedCount = (gmailStatus?.connected ? 1 : 0) + (dcStatus?.configured ? 1 : 0);
+
   const columns: Column<WebhookKey>[] = [
     { key: 'label', header: 'Label' },
     {
@@ -238,130 +244,227 @@ function IntegrationsContent() {
 
   return (
     <>
-      <div>
-        <div className="sc-page-title">Integrations</div>
-        <div className="sc-page-subtitle">
-          Connect the Gmail inbox that receives DealerCenter&apos;s MFA codes, and set
-          DealerCenter&apos;s own login credentials.
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <div className="sc-page-title">Integrations</div>
+          <div className="sc-page-subtitle">
+            Connect the Gmail inbox that receives DealerCenter&apos;s MFA codes, set
+            DealerCenter&apos;s own login credentials, and manage inbound invoice webhooks.
+          </div>
         </div>
       </div>
 
-      <Card className="p-4">
-        <div className="sc-label mb-3">Gmail connection</div>
-        <div className="text-sm mb-3">
-          {gmailStatus &&
-            (gmailStatus.connected ? (
-              <>
-                Connected as {gmailStatus.email} since{' '}
-                {gmailStatus.connected_at ? new Date(gmailStatus.connected_at).toLocaleString() : ''}
-                {gmailStatus.token_expires_at
-                  ? ` — token expires ${new Date(gmailStatus.token_expires_at).toLocaleString()}`
-                  : ''}
-                {gmailStatus.needs_reconnect && (
-                  <span style={{ color: 'hsl(var(--destructive))' }}>
-                    {' '}
-                    — Gmail revoked access, please reconnect
-                  </span>
-                )}
-              </>
-            ) : (
-              'Not connected'
-            ))}
-        </div>
-        <div className="flex items-center gap-2">
-          <Button size="sm" onClick={handleGmailConnect}>
-            {gmailStatus?.connected ? 'Reconnect' : 'Connect'}
-          </Button>
-          {gmailStatus?.connected && (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={gmailDisconnecting}
-                onClick={handleGmailDisconnect}
-              >
-                Disconnect
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={gmailTesting}
-                onClick={handleGmailTest}
-              >
-                {gmailTesting ? 'Testing…' : 'Test Connection'}
-              </Button>
-            </>
-          )}
-        </div>
-        {gmailTestResult && (
+      {/* Hero banner — decorative only, no data of its own. */}
+      <Card
+        className="p-6 flex items-center justify-between gap-4"
+        style={{
+          background: 'linear-gradient(135deg, hsl(var(--primary)/12%), hsl(var(--primary)/3%))',
+          borderColor: 'hsl(var(--primary)/25%)',
+        }}
+      >
+        <div className="flex items-center gap-4">
           <div
-            className="text-xs mt-3 p-2 rounded"
-            style={{ background: 'hsl(var(--secondary)/60%)', border: '1px solid hsl(var(--border))' }}
+            className="flex items-center justify-center rounded-full"
+            style={{ width: '2.75rem', height: '2.75rem', background: 'hsl(var(--primary)/18%)' }}
           >
-            {gmailTestResult}
-          </div>
-        )}
-      </Card>
-
-      <Card className="p-4">
-        <div className="sc-label mb-3">DealerCenter credentials</div>
-        <div className="text-sm mb-3">
-          {dcStatus &&
-            (dcStatus.configured
-              ? `Current username: ${dcStatus.username} (updated ${dcStatus.updated_at ? new Date(dcStatus.updated_at).toLocaleString() : ''})`
-              : 'Using .env fallback — nothing saved here yet')}
-        </div>
-        <form className="flex items-end gap-3" onSubmit={handleDcCredsSubmit}>
-          <div>
-            <Label htmlFor={usernameId}>Username</Label>
-            <Input
-              id={usernameId}
-              name="username"
-              type="text"
-              required
-              value={dcUsername}
-              onChange={(event) => setDcUsername(event.target.value)}
-            />
+            <Sparkles style={{ color: 'hsl(var(--primary))' }} />
           </div>
           <div>
-            <Label htmlFor={passwordId}>Password</Label>
-            <Input
-              id={passwordId}
-              name="password"
-              type="password"
-              required
-              value={dcPassword}
-              onChange={(event) => setDcPassword(event.target.value)}
-            />
+            <div className="font-semibold" style={{ fontSize: '1.0625rem' }}>
+              Power your workflows with seamless integrations
+            </div>
+            <div className="text-sm" style={{ color: 'hsl(var(--muted-foreground))' }}>
+              Connect Gmail and DealerCenter, then manage who can send invoices into Relay.
+            </div>
           </div>
-          <Button type="submit" size="sm">
-            Save
-          </Button>
-        </form>
-        {dcSaved && (
-          <div className="text-xs mt-2" style={{ color: 'hsl(var(--success))' }}>
-            Saved.
-          </div>
-        )}
+        </div>
       </Card>
 
+      {/* Connected Integrations — real tiles only. */}
       <Card className="p-4">
-        <div className="sc-label mb-2">
-          Ingestion webhook — share this URL with the sender; invoices POSTed here show up below
+        <div className="flex items-center justify-between mb-1">
+          <div className="flex items-center gap-2">
+            <span
+              className="inline-block rounded-full"
+              style={{ width: '0.5rem', height: '0.5rem', background: 'hsl(var(--success))' }}
+            />
+            <span className="sc-label mb-0">Connected Integrations</span>
+          </div>
+          <span className="text-xs" style={{ color: 'hsl(var(--muted-foreground))' }}>
+            {connectedCount} of 2 connected
+          </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="sc-page-subtitle mb-3">Manage your connected tools and credentials.</div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <IntegrationTile
+            icon={<Mail size={20} style={{ color: '#EA4335' }} />}
+            name="Gmail"
+            connected={Boolean(gmailStatus?.connected)}
+            statusLine={
+              gmailStatus?.connected && gmailStatus.connected_at
+                ? `Connected • ${new Date(gmailStatus.connected_at).toLocaleDateString()}`
+                : 'Not connected'
+            }
+            expanded={gmailExpanded}
+            onToggle={() => setGmailExpanded((prev) => !prev)}
+          >
+            <div className="text-sm mb-3">
+              {gmailStatus &&
+                (gmailStatus.connected ? (
+                  <>
+                    Connected as {gmailStatus.email} since{' '}
+                    {gmailStatus.connected_at ? new Date(gmailStatus.connected_at).toLocaleString() : ''}
+                    {gmailStatus.token_expires_at
+                      ? ` — token expires ${new Date(gmailStatus.token_expires_at).toLocaleString()}`
+                      : ''}
+                    {gmailStatus.needs_reconnect && (
+                      <span style={{ color: 'hsl(var(--destructive))' }}>
+                        {' '}
+                        — Gmail revoked access, please reconnect
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  'Not connected'
+                ))}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button size="sm" onClick={handleGmailConnect}>
+                {gmailStatus?.connected ? 'Reconnect' : 'Connect'}
+              </Button>
+              {gmailStatus?.connected && (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={gmailDisconnecting}
+                    onClick={handleGmailDisconnect}
+                  >
+                    Disconnect
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={gmailTesting}
+                    onClick={handleGmailTest}
+                  >
+                    {gmailTesting ? 'Testing…' : 'Test Connection'}
+                  </Button>
+                </>
+              )}
+            </div>
+            {gmailTestResult && (
+              <div
+                className="text-xs mt-3 p-2 rounded"
+                style={{ background: 'hsl(var(--secondary)/60%)', border: '1px solid hsl(var(--border))' }}
+              >
+                {gmailTestResult}
+              </div>
+            )}
+          </IntegrationTile>
+
+          <IntegrationTile
+            icon={<Car size={20} style={{ color: 'hsl(var(--info))' }} />}
+            name="DealerCenter"
+            connected={Boolean(dcStatus?.configured)}
+            statusLine={
+              dcStatus?.configured && dcStatus.updated_at
+                ? `Configured • ${new Date(dcStatus.updated_at).toLocaleDateString()}`
+                : 'Not configured'
+            }
+            expanded={dcExpanded}
+            onToggle={() => setDcExpanded((prev) => !prev)}
+          >
+            <div className="text-sm mb-3">
+              {dcStatus &&
+                (dcStatus.configured
+                  ? `Current username: ${dcStatus.username} (updated ${dcStatus.updated_at ? new Date(dcStatus.updated_at).toLocaleString() : ''})`
+                  : 'Using .env fallback — nothing saved here yet')}
+            </div>
+            <form className="flex items-end gap-3 flex-wrap" onSubmit={handleDcCredsSubmit}>
+              <div>
+                <Label htmlFor={usernameId}>Username</Label>
+                <Input
+                  id={usernameId}
+                  name="username"
+                  type="text"
+                  required
+                  value={dcUsername}
+                  onChange={(event) => setDcUsername(event.target.value)}
+                />
+              </div>
+              <div>
+                <Label htmlFor={passwordId}>Password</Label>
+                <Input
+                  id={passwordId}
+                  name="password"
+                  type="password"
+                  required
+                  value={dcPassword}
+                  onChange={(event) => setDcPassword(event.target.value)}
+                />
+              </div>
+              <Button type="submit" size="sm">
+                Save
+              </Button>
+            </form>
+            {dcSaved && (
+              <div className="text-xs mt-2" style={{ color: 'hsl(var(--success))' }}>
+                Saved.
+              </div>
+            )}
+          </IntegrationTile>
+
+          {/* Flowhub — a separate, not-yet-built product. Shown as a
+          disabled placeholder, not a fake connected state, so this page
+          never claims something works that doesn't exist yet. */}
+          <div
+            className="p-4 rounded flex items-center justify-between gap-2"
+            style={{ border: '1px dashed hsl(var(--border))', opacity: 0.6 }}
+          >
+            <div className="flex items-center gap-2">
+              <div
+                className="flex items-center justify-center rounded"
+                style={{ width: '2rem', height: '2rem', background: 'hsl(var(--secondary))' }}
+              >
+                <Wand2 size={20} style={{ color: 'hsl(var(--muted-foreground))' }} />
+              </div>
+              <div>
+                <div className="font-medium text-sm">Flowhub</div>
+                <div className="text-xs" style={{ color: 'hsl(var(--muted-foreground))' }}>
+                  Coming soon
+                </div>
+              </div>
+            </div>
+            <Button variant="outline" size="sm" disabled>
+              Connect
+            </Button>
+          </div>
+        </div>
+      </Card>
+
+      {/* Webhooks — real, inbound model: external senders POST invoices to
+      this one URL, authenticated by one of the API keys below. */}
+      <Card className="p-4">
+        <div className="flex items-center gap-2 mb-1">
+          <Webhook size={18} style={{ color: 'hsl(var(--primary))' }} />
+          <span className="sc-label mb-0">Webhooks</span>
+        </div>
+        <div className="sc-page-subtitle mb-3">
+          External services send invoice data here — each sender authenticates with its own API key.
+        </div>
+
+        <div
+          className="flex items-center gap-2 p-3 rounded mb-4"
+          style={{ background: 'hsl(var(--secondary)/40%)', border: '1px solid hsl(var(--border))' }}
+        >
           <Input readOnly value={WEBHOOK_URL} className="flex-1 font-mono text-xs" />
           <Button variant="secondary" size="sm" onClick={handleCopyWebhookUrl}>
             {webhookCopied ? 'Copied!' : 'Copy'}
           </Button>
         </div>
-      </Card>
 
-      <Card className="p-4">
-        <div className="sc-label mb-2">
-          Webhook API keys — the sender must send one of these in the{' '}
-          <code>X-Webhook-Api-Key</code> header
-        </div>
         <div className="flex items-center gap-2 mb-3">
           <Input
             id={newKeyLabelId}
@@ -387,9 +490,87 @@ function IntegrationsContent() {
             </Button>
           </div>
         )}
+        <div className="text-xs mb-2" style={{ color: 'hsl(var(--muted-foreground))' }}>
+          The sender must send one of these in the <code>X-Webhook-Api-Key</code> header.
+        </div>
         <DataTable columns={columns} rows={webhookKeys} getRowKey={(key) => key.id} />
       </Card>
+
+      {/* How it works — explains the real flow, not a generic template. */}
+      <Card
+        className="p-5"
+        style={{
+          background: 'linear-gradient(135deg, hsl(var(--primary)/8%), transparent)',
+          borderColor: 'hsl(var(--primary)/20%)',
+        }}
+      >
+        <div className="flex items-center gap-2 mb-2">
+          <Plug size={16} style={{ color: 'hsl(var(--primary))' }} />
+          <span className="font-semibold text-sm">How it works</span>
+        </div>
+        <ul className="flex flex-col gap-1.5 text-sm" style={{ color: 'hsl(var(--muted-foreground))' }}>
+          <li className="flex items-center gap-2">
+            <CheckCircle2 size={14} style={{ color: 'hsl(var(--success))', flexShrink: 0 }} />
+            DealerCenter sends a login MFA code to the Gmail inbox connected above.
+          </li>
+          <li className="flex items-center gap-2">
+            <CheckCircle2 size={14} style={{ color: 'hsl(var(--success))', flexShrink: 0 }} />
+            Relay reads that code automatically — no one has to copy/paste it in.
+          </li>
+          <li className="flex items-center gap-2">
+            <CheckCircle2 size={14} style={{ color: 'hsl(var(--success))', flexShrink: 0 }} />
+            Any system with a webhook key can POST an invoice to the URL above to queue it.
+          </li>
+        </ul>
+      </Card>
     </>
+  );
+}
+
+interface IntegrationTileProps {
+  icon: React.ReactNode;
+  name: string;
+  connected: boolean;
+  statusLine: string;
+  expanded: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}
+
+function IntegrationTile({ icon, name, connected, statusLine, expanded, onToggle, children }: IntegrationTileProps) {
+  return (
+    <div
+      className="p-4 rounded"
+      style={{ border: '1px solid hsl(var(--border))', background: 'hsl(var(--card))' }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <div
+            className="flex items-center justify-center rounded"
+            style={{ width: '2rem', height: '2rem', background: 'hsl(var(--secondary))' }}
+          >
+            {icon}
+          </div>
+          <div>
+            <div className="font-medium text-sm flex items-center gap-1.5">
+              {name}
+              {connected && <CheckCircle2 size={14} style={{ color: 'hsl(var(--success))' }} />}
+            </div>
+            <div className="text-xs" style={{ color: 'hsl(var(--muted-foreground))' }}>
+              {statusLine}
+            </div>
+          </div>
+        </div>
+        <Button variant="outline" size="sm" onClick={onToggle}>
+          {expanded ? 'Close' : 'Manage'}
+        </Button>
+      </div>
+      {expanded && (
+        <div className="mt-3 pt-3" style={{ borderTop: '1px solid hsl(var(--border))' }}>
+          {children}
+        </div>
+      )}
+    </div>
   );
 }
 

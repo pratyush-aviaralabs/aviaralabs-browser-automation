@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import IntegrationsPage from './IntegrationsPage';
 
@@ -45,6 +45,22 @@ function makeFetchMock({
   });
 }
 
+// Tiles are collapsed by default — each tile's own "Manage" button must be
+// found and clicked before its controls (Connect/Disconnect/the DC form)
+// render at all. "Gmail"/"DealerCenter" each appear exactly once as a tile
+// heading, so finding the heading's enclosing tile and scoping the click
+// to it is unambiguous even once other elements on the page share the
+// same text (e.g. a webhook key also labeled "DealerCenter").
+async function openTile(name: string) {
+  const user = userEvent.setup();
+  const heading = await screen.findByText(name, { selector: '.font-medium' });
+  // heading -> name/status wrapper -> icon+text row -> header row -> tile root
+  let tile: HTMLElement = heading;
+  for (let i = 0; i < 4; i += 1) tile = tile.parentElement as HTMLElement;
+  await user.click(within(tile).getByRole('button', { name: /manage/i }));
+  return { user, tile };
+}
+
 describe('IntegrationsPage', () => {
   beforeEach(() => {
     localStorage.setItem('auth_token', 'tok123');
@@ -63,35 +79,65 @@ describe('IntegrationsPage', () => {
     render(<IntegrationsPage />);
 
     expect(await screen.findByText('Superadmin access required.')).toBeInTheDocument();
-    expect(screen.queryByText(/Gmail connection/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Gmail')).not.toBeInTheDocument();
   });
 
-  it('shows "Connected as ..." with a Disconnect/Test Connection pair when Gmail is connected', async () => {
+  it('shows connected tile status lines and the connected count', async () => {
     const fetchMock = makeFetchMock({
-      gmail: {
-        connected: true,
-        email: 'relay@example.com',
-        connected_at: '2026-01-01T00:00:00Z',
-      },
+      gmail: { connected: true, email: 'relay@example.com', connected_at: '2026-01-01T00:00:00Z' },
+      dc: { configured: false },
     });
     vi.stubGlobal('fetch', fetchMock);
 
     render(<IntegrationsPage />);
 
-    expect(await screen.findByText(/Connected as relay@example\.com/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Test Connection' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
+    expect(await screen.findByText(/Connected • /)).toBeInTheDocument();
+    expect(screen.getByText('Not configured')).toBeInTheDocument();
+    expect(screen.getByText('1 of 2 connected')).toBeInTheDocument();
   });
 
-  it('shows "Not connected" with only a Connect button when Gmail is not connected', async () => {
-    const fetchMock = makeFetchMock({ gmail: { connected: false } });
+  it('shows a disabled "coming soon" Flowhub tile that is not counted as connectable', async () => {
+    const fetchMock = makeFetchMock();
     vi.stubGlobal('fetch', fetchMock);
 
     render(<IntegrationsPage />);
 
-    expect(await screen.findByText('Not connected')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument();
+    await screen.findByText('Flowhub');
+    expect(screen.getByText('Coming soon')).toBeInTheDocument();
+    let flowhubTile: HTMLElement = screen.getByText('Flowhub');
+    for (let i = 0; i < 3; i += 1) flowhubTile = flowhubTile.parentElement as HTMLElement;
+    expect(within(flowhubTile).getByRole('button', { name: /connect/i })).toBeDisabled();
+    // "of 2", not "of 3" — Flowhub isn't a real connectable slot.
+    expect(screen.getByText(/of 2 connected/)).toBeInTheDocument();
+  });
+
+  it('Gmail controls are hidden until its tile is expanded via Manage', async () => {
+    const fetchMock = makeFetchMock({
+      gmail: { connected: true, email: 'relay@example.com', connected_at: '2026-01-01T00:00:00Z' },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<IntegrationsPage />);
+    await screen.findByText(/Connected • /);
+
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).not.toBeInTheDocument();
+    await openTile('Gmail');
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Test Connection' })).toBeInTheDocument();
+  });
+
+  it('shows "Not connected" with only a Connect button once Gmail\'s tile is expanded', async () => {
+    const fetchMock = makeFetchMock({ gmail: { connected: false } });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<IntegrationsPage />);
+    const { tile } = await openTile('Gmail');
+
+    // Appears twice once expanded: the tile's own compact status line, and
+    // the expanded content's status text.
+    expect(screen.getAllByText('Not connected').length).toBeGreaterThan(0);
+    // Scoped to this tile — Flowhub also has a (disabled) "Connect" button.
+    expect(within(tile).getByRole('button', { name: 'Connect' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Disconnect' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Test Connection' })).not.toBeInTheDocument();
   });
@@ -107,10 +153,9 @@ describe('IntegrationsPage', () => {
     const fetchMock = makeFetchMock({ gmail: { connected: false } });
     vi.stubGlobal('fetch', fetchMock);
 
-    const user = userEvent.setup();
     render(<IntegrationsPage />);
-
-    const connectBtn = await screen.findByRole('button', { name: 'Connect' });
+    const { user, tile } = await openTile('Gmail');
+    const connectBtn = within(tile).getByRole('button', { name: 'Connect' });
     await user.click(connectBtn);
 
     expect(window.location.href).toBe('/integrations/gmail/connect?token=tok123');
@@ -126,9 +171,8 @@ describe('IntegrationsPage', () => {
     const fetchMock = makeFetchMock({ dc: { configured: false } });
     vi.stubGlobal('fetch', fetchMock);
 
-    const user = userEvent.setup();
     render(<IntegrationsPage />);
-
+    const { user } = await openTile('DealerCenter');
     await screen.findByText('Using .env fallback — nothing saved here yet');
 
     await user.type(screen.getByLabelText('Username'), 'dealer-user');
@@ -184,7 +228,7 @@ describe('IntegrationsPage', () => {
             : [
                 {
                   id: 1,
-                  label: 'DealerCenter',
+                  label: 'Analytics Webhook',
                   created_at: '2026-01-01T00:00:00Z',
                   last_used_at: null,
                   revoked_at: null,
@@ -194,7 +238,7 @@ describe('IntegrationsPage', () => {
         return jsonResponse(200, keys);
       }
       if (url === WEBHOOK_KEYS && method === 'POST') {
-        return jsonResponse(200, { id: 1, label: 'DealerCenter', raw_key: 'raw-secret-key' });
+        return jsonResponse(200, { id: 1, label: 'Analytics Webhook', raw_key: 'raw-secret-key' });
       }
       return jsonResponse(200, {});
     });
@@ -203,13 +247,13 @@ describe('IntegrationsPage', () => {
     const user = userEvent.setup();
     render(<IntegrationsPage />);
 
-    await screen.findByText('Not connected');
+    await screen.findByText('Not configured');
 
-    await user.type(screen.getByPlaceholderText('Label, e.g. DealerCenter'), 'DealerCenter');
+    await user.type(screen.getByPlaceholderText('Label, e.g. DealerCenter'), 'Analytics Webhook');
     await user.click(screen.getByRole('button', { name: 'Create key' }));
 
     expect(await screen.findByText('raw-secret-key')).toBeInTheDocument();
-    expect(await screen.findByText('DealerCenter')).toBeInTheDocument();
+    expect(await screen.findByText('Analytics Webhook')).toBeInTheDocument();
   });
 
   it('does not render any visible "New key label" text next to the create-key input', async () => {
@@ -218,7 +262,7 @@ describe('IntegrationsPage', () => {
 
     render(<IntegrationsPage />);
 
-    await screen.findByText('Not connected');
+    await screen.findByText('Not configured');
 
     expect(screen.queryByText('New key label')).not.toBeInTheDocument();
     expect(screen.getByPlaceholderText('Label, e.g. DealerCenter')).toHaveAccessibleName(
@@ -238,7 +282,7 @@ describe('IntegrationsPage', () => {
         return jsonResponse(200, [
           {
             id: 1,
-            label: 'DealerCenter',
+            label: 'Analytics Webhook',
             created_at: '2026-01-01T00:00:00Z',
             last_used_at: null,
             revoked_at: revoked ? '2026-01-02T00:00:00Z' : null,
@@ -256,7 +300,7 @@ describe('IntegrationsPage', () => {
     const user = userEvent.setup();
     render(<IntegrationsPage />);
 
-    await screen.findByText('DealerCenter');
+    await screen.findByText('Analytics Webhook');
     const revokeBtn = screen.getByRole('button', { name: 'Revoke' });
     expect(revokeBtn).not.toBeDisabled();
     expect(revokeBtn).toHaveStyle({ opacity: '1' });
