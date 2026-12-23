@@ -5,8 +5,10 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from dealercenter_agent.auth.backend import current_active_user
-from dealercenter_agent.db.models import Base, ROLE_ADMIN, ROLE_SUPERADMIN, Integration, Tenant, User
+from dealercenter_agent.db.models import Base, ROLE_ADMIN, ROLE_SUPERADMIN, Integration, IntegrationCredential, IntegrationWorkflow, Tenant, User
+from dealercenter_agent.utils.crypto import encrypt_secret
 from dealercenter_agent.web import integrations_flowhub as integrations_flowhub_module
+from dealercenter_agent.web import run_state as run_state_module
 from dealercenter_agent.web.integrations_flowhub import router as integrations_flowhub_router
 
 
@@ -27,8 +29,16 @@ def db_session(monkeypatch, tmp_path):
 def app():
     app = FastAPI()
     app.include_router(integrations_flowhub_router)
+    # Flowhub Live Run (added later in this file) shares the
+    # module-global run_state._ACTIVE_RUN_ID/RUNS with every other
+    # test here — reset around each test so one test's claimed run
+    # doesn't leak into the next and spuriously 409.
+    run_state_module._ACTIVE_RUN_ID = None
+    run_state_module.RUNS.clear()
     yield app
     app.dependency_overrides.clear()
+    run_state_module._ACTIVE_RUN_ID = None
+    run_state_module.RUNS.clear()
 
 
 @pytest.fixture
@@ -154,3 +164,58 @@ def test_webhook_config_round_trips(app, client, db_session):
 
     status = client.get("/integrations/flowhub/status").json()
     assert status["webhook_configured"] is True
+
+
+def test_live_run_404s_when_no_matching_workflow_configured(app, client, db_session):
+    admin = _make_admin(db_session, tenant_id=_make_tenant(db_session).id)
+    _acting_as(app, admin)
+    response = client.post("/integrations/flowhub/live-run", json={"date": "2026-12-21", "store_name": "X", "report_type": "REC"})
+    assert response.status_code == 404
+
+
+def test_live_run_starts_a_thread_and_returns_a_run_id(app, client, db_session, monkeypatch):
+    tenant = _make_tenant(db_session)
+    admin = _make_admin(db_session, tenant.id)
+    integration = Integration(tenant_id=tenant.id, integration_type="flowhub", display_name="Flowhub", status="connected")
+    db_session.add(integration)
+    db_session.flush()
+    workflow = IntegrationWorkflow(
+        integration_id=integration.id, workflow_key="accounting_rec", display_name="d",
+        report_type="REC", store_name="X", webhook_url="https://hook.example.com/x", is_active=True,
+    )
+    cred = IntegrationCredential(integration_id=integration.id, username="u@acme.com", encrypted_password=encrypt_secret("p"))
+    db_session.add_all([workflow, cred])
+    db_session.commit()
+
+    _acting_as(app, admin)
+    started = []
+    monkeypatch.setattr("dealercenter_agent.web.integrations_flowhub.threading.Thread", lambda target, kwargs, daemon: started.append(kwargs) or _NoopThread())
+
+    response = client.post("/integrations/flowhub/live-run", json={"date": "2026-12-21", "store_name": "X", "report_type": "REC"})
+
+    assert response.status_code == 200
+    assert "run_id" in response.json()
+    assert started[0]["report_type"] == "REC"
+
+
+def test_live_run_requires_configured_credentials(app, client, db_session):
+    tenant = _make_tenant(db_session)
+    admin = _make_admin(db_session, tenant.id)
+    integration = Integration(tenant_id=tenant.id, integration_type="flowhub", display_name="Flowhub", status="connected")
+    db_session.add(integration)
+    db_session.flush()
+    workflow = IntegrationWorkflow(
+        integration_id=integration.id, workflow_key="accounting_rec", display_name="d",
+        report_type="REC", store_name="X", webhook_url="https://hook.example.com/x", is_active=True,
+    )
+    db_session.add(workflow)
+    db_session.commit()
+
+    _acting_as(app, admin)
+    response = client.post("/integrations/flowhub/live-run", json={"date": "2026-12-21", "store_name": "X", "report_type": "REC"})
+    assert response.status_code == 400
+
+
+class _NoopThread:
+    def start(self):
+        pass

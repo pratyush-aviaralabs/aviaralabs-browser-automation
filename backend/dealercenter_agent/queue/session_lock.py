@@ -39,12 +39,16 @@ _held_tokens: set[str] = set()
 _held_tokens_guard = threading.Lock()
 
 
-def try_acquire_session_lock() -> str | None:
+def try_acquire_session_lock(lock_key: str | None = None) -> str | None:
     """Returns a token to pass to release_session_lock later, or None
-    if another session already holds the lock."""
+    if another session already holds the lock. lock_key overrides the
+    module-level LOCK_KEY for one call — needed by Flowhub Live Run,
+    which computes its own per-tenant key at runtime rather than one
+    fixed key per process (see live_runner.py)."""
+    key = lock_key or LOCK_KEY
     token = uuid.uuid4().hex
     redis = get_redis_connection()
-    acquired = redis.set(LOCK_KEY, token, nx=True, ex=LOCK_TTL_SECONDS)
+    acquired = redis.set(key, token, nx=True, ex=LOCK_TTL_SECONDS)
     if not acquired:
         return None
     with _held_tokens_guard:
@@ -52,19 +56,20 @@ def try_acquire_session_lock() -> str | None:
     return token
 
 
-def release_session_lock(token: str) -> None:
+def release_session_lock(token: str, lock_key: str | None = None) -> None:
     """Only releases if we're still the holder — WATCH/MULTI/EXEC makes
     the compare-and-delete atomic (no separate Lua/EVAL dependency), so
     a lock that's already expired and been re-acquired by someone else
     is never accidentally released out from under them."""
+    key = lock_key or LOCK_KEY
     redis = get_redis_connection()
     with redis.pipeline() as pipe:
         try:
-            pipe.watch(LOCK_KEY)
-            current = pipe.get(LOCK_KEY)
+            pipe.watch(key)
+            current = pipe.get(key)
             if current is not None and current.decode() == token:
                 pipe.multi()
-                pipe.delete(LOCK_KEY)
+                pipe.delete(key)
                 pipe.execute()
             else:
                 pipe.unwatch()

@@ -178,6 +178,14 @@ def _release_session_locks_on_shutdown() -> None:
     # process is still holding right here instead of waiting on the TTL
     # (a SIGKILL/OOM-kill still has no graceful hook to run at all —
     # the TTL remains the backstop for that case).
+    #
+    # Scope limitation: this only releases tokens held under the
+    # default LOCK_KEY (DealerCenter's own pipeline/Inspector/
+    # login-refresh). Flowhub Live Run acquires its own per-tenant
+    # lock_key (see live_runner.py) and is responsible for releasing
+    # it itself in its own try/finally — it is not tracked here. A
+    # Flowhub Live Run abandoned by the same ungraceful-restart
+    # scenario relies on that lock's own TTL, not this hook.
     release_all_held_locks()
 
 
