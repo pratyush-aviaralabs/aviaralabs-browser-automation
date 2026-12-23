@@ -66,7 +66,19 @@ def _make_user(db_session, *, role: str, tenant_id: int | None, email: str) -> U
 
 
 def _acting_as(app, user: User) -> None:
-    app.dependency_overrides[current_active_user] = lambda: user
+    # Re-fetches fresh per request (a new session each time, same as
+    # fastapi-users' real per-request async session) rather than reusing
+    # the fixed `user` object — needed because tests that call
+    # switch-organization mutate the user's row via a *different* session
+    # than the one `user` was loaded through, so the original in-memory
+    # object never reflects the committed change.
+    user_id = user.id
+
+    def _load_current_user() -> User:
+        with users_module._SESSION_FACTORY() as session:
+            return session.get(User, user_id)
+
+    app.dependency_overrides[current_active_user] = _load_current_user
 
 
 def test_post_users_as_superadmin_creates_admin(app, client, db_session):
@@ -132,3 +144,77 @@ def test_get_me_reports_no_org_for_a_superadmin_with_no_tenant(app, client, db_s
     body = response.json()
     assert body["tenant_id"] is None
     assert body["tenant_name"] is None
+
+
+def test_superadmin_can_switch_organization(app, client, db_session):
+    superadmin = _make_user(db_session, role=ROLE_SUPERADMIN, tenant_id=None, email="super@test.com")
+    org = _make_tenant(db_session, name="Acme Dealer")
+    _acting_as(app, superadmin)
+
+    response = client.post("/users/me/switch-organization", json={"tenant_id": org.id})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["last_used_tenant_id"] == org.id
+    assert body["last_used_tenant_name"] == "Acme Dealer"
+
+    # Persisted — a fresh /users/me call still reports it.
+    response = client.get("/users/me")
+    assert response.json()["last_used_tenant_id"] == org.id
+    assert response.json()["last_used_tenant_name"] == "Acme Dealer"
+
+
+def test_switching_to_null_clears_acting_as_organization(app, client, db_session):
+    superadmin = _make_user(db_session, role=ROLE_SUPERADMIN, tenant_id=None, email="super@test.com")
+    org = _make_tenant(db_session)
+    _acting_as(app, superadmin)
+    client.post("/users/me/switch-organization", json={"tenant_id": org.id})
+
+    response = client.post("/users/me/switch-organization", json={"tenant_id": None})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["last_used_tenant_id"] is None
+    assert body["last_used_tenant_name"] is None
+
+
+def test_switching_to_a_nonexistent_organization_is_404(app, client, db_session):
+    superadmin = _make_user(db_session, role=ROLE_SUPERADMIN, tenant_id=None, email="super@test.com")
+    _acting_as(app, superadmin)
+
+    response = client.post("/users/me/switch-organization", json={"tenant_id": 999})
+    assert response.status_code == 404
+
+
+def test_admin_cannot_switch_organization(app, client, db_session):
+    org = _make_tenant(db_session)
+    admin = _make_user(db_session, role=ROLE_ADMIN, tenant_id=org.id, email="admin@test.com")
+    _acting_as(app, admin)
+
+    response = client.post("/users/me/switch-organization", json={"tenant_id": org.id})
+    assert response.status_code == 403
+
+
+def test_list_users_as_superadmin_with_no_org_switched_sees_everyone(app, client, db_session):
+    superadmin = _make_user(db_session, role=ROLE_SUPERADMIN, tenant_id=None, email="super@test.com")
+    org_a = _make_tenant(db_session, name="Org A")
+    org_b = _make_tenant(db_session, name="Org B")
+    _make_user(db_session, role=ROLE_ADMIN, tenant_id=org_a.id, email="a@test.com")
+    _make_user(db_session, role=ROLE_ADMIN, tenant_id=org_b.id, email="b@test.com")
+    _acting_as(app, superadmin)
+
+    response = client.get("/users")
+    emails = {u["email"] for u in response.json()}
+    assert emails == {"super@test.com", "a@test.com", "b@test.com"}
+
+
+def test_list_users_as_superadmin_acting_as_an_org_is_scoped_to_it(app, client, db_session):
+    superadmin = _make_user(db_session, role=ROLE_SUPERADMIN, tenant_id=None, email="super@test.com")
+    org_a = _make_tenant(db_session, name="Org A")
+    org_b = _make_tenant(db_session, name="Org B")
+    _make_user(db_session, role=ROLE_ADMIN, tenant_id=org_a.id, email="a@test.com")
+    _make_user(db_session, role=ROLE_ADMIN, tenant_id=org_b.id, email="b@test.com")
+    _acting_as(app, superadmin)
+    client.post("/users/me/switch-organization", json={"tenant_id": org_a.id})
+
+    response = client.get("/users")
+    emails = {u["email"] for u in response.json()}
+    assert emails == {"a@test.com"}

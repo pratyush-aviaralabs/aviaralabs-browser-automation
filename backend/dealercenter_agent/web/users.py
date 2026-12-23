@@ -5,10 +5,10 @@ not the async session fastapi-users itself needs (see auth/users.py)."""
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from ..auth.backend import current_active_user, require_admin_or_above
+from ..auth.backend import current_active_user, require_admin_or_above, require_superadmin
 from ..config import DBConfig
 from ..db.engine import get_session_factory
-from ..db.models import Tenant, User
+from ..db.models import ROLE_SUPERADMIN, Tenant, User
 from ..services.user_service import (
     LastSuperadminError,
     PermissionDeniedError,
@@ -49,6 +49,14 @@ class CurrentUserResponse(BaseModel):
     role: str
     tenant_id: int | None
     tenant_name: str | None
+    # Superadmin-only "acting as" context — always null for an admin,
+    # whose own tenant_id already fixes their organization.
+    last_used_tenant_id: int | None = None
+    last_used_tenant_name: str | None = None
+
+
+class SwitchOrganizationRequest(BaseModel):
+    tenant_id: int | None  # null clears it — back to viewing all organizations
 
 
 def _to_response(user: User) -> UserResponse:
@@ -66,21 +74,55 @@ def get_current_user(actor: User = Depends(current_active_user)):
     # "which organization am I in" context doesn't need a second
     # round-trip to /organizations to resolve it.
     tenant_name = None
-    if actor.tenant_id is not None:
-        with _SESSION_FACTORY() as session:
+    last_used_tenant_name = None
+    with _SESSION_FACTORY() as session:
+        if actor.tenant_id is not None:
             tenant = session.get(Tenant, actor.tenant_id)
             tenant_name = tenant.name if tenant else None
+        if actor.last_used_tenant_id is not None:
+            last_used_tenant = session.get(Tenant, actor.last_used_tenant_id)
+            last_used_tenant_name = last_used_tenant.name if last_used_tenant else None
     return CurrentUserResponse(
         id=actor.id, email=actor.email, role=actor.role,
         tenant_id=actor.tenant_id, tenant_name=tenant_name,
+        last_used_tenant_id=actor.last_used_tenant_id,
+        last_used_tenant_name=last_used_tenant_name,
     )
+
+
+@router.post("/users/me/switch-organization", response_model=CurrentUserResponse)
+def switch_organization(body: SwitchOrganizationRequest, actor: User = Depends(require_superadmin)):
+    # actor is loaded by fastapi-users' own (async) session — mutate the
+    # row fresh within this module's sync session instead of the actor
+    # object itself, same pattern user_service.py's target-row lookups use.
+    with _SESSION_FACTORY() as session:
+        tenant_name = None
+        if body.tenant_id is not None:
+            tenant = session.get(Tenant, body.tenant_id)
+            if tenant is None:
+                raise HTTPException(status_code=404, detail=f"no organization with id {body.tenant_id}")
+            tenant_name = tenant.name
+
+        target = session.get(User, actor.id)
+        target.last_used_tenant_id = body.tenant_id
+        session.commit()
+
+        return CurrentUserResponse(
+            id=target.id, email=target.email, role=target.role,
+            tenant_id=target.tenant_id, tenant_name=None,
+            last_used_tenant_id=target.last_used_tenant_id,
+            last_used_tenant_name=tenant_name,
+        )
 
 
 @router.get("/users", response_model=list[UserResponse])
 def list_users(actor: User = Depends(require_admin_or_above)):
     with _SESSION_FACTORY() as session:
         query = session.query(User)
-        if actor.role != "superadmin":
+        if actor.role == ROLE_SUPERADMIN:
+            if actor.last_used_tenant_id is not None:
+                query = query.filter(User.tenant_id == actor.last_used_tenant_id)
+        else:
             query = query.filter(User.tenant_id == actor.tenant_id)
         return [_to_response(u) for u in query.all()]
 

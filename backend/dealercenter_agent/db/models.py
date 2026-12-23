@@ -279,13 +279,20 @@ class User(SQLAlchemyBaseUserTable[int], Base):
     bypass-its-permission-checks flag — NOT our RBAC; role is the
     source of truth for that. tenant_id is NULL for superadmin (global)
     and required (service-layer enforced, not DB-enforced, since the
-    column must stay nullable for superadmin) for admin."""
+    column must stay nullable for superadmin) for admin.
+
+    last_used_tenant_id is superadmin-only: which organization a
+    superadmin is currently "acting as" in the Users page (and only
+    there — it does not scope any other resource). NULL means "viewing
+    all organizations," the pre-existing default behavior. Meaningless
+    for an admin, whose own tenant_id already fixes their organization."""
 
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     role: Mapped[str] = mapped_column(String(20))
     tenant_id: Mapped[int | None] = mapped_column(ForeignKey("tenants.id"), nullable=True)
+    last_used_tenant_id: Mapped[int | None] = mapped_column(ForeignKey("tenants.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
     # Required by fastapi_users_db_sqlalchemy's SQLAlchemyUserDatabase —
     # add_oauth_account() appends to this collection directly.

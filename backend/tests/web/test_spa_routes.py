@@ -35,12 +35,15 @@ requires_frontend_dist = pytest.mark.skipif(
 def test_spa_route_serves_built_index_html(path):
     resp = client.get(path)
     assert resp.status_code == 200
-    assert "<div id=\"root\">" in resp.text  # Vite's mount point, not the old per-page markup
+    # Vite's mount point, not the old per-page markup — checks for the id
+    # attribute rather than an exact tag (its other attributes, e.g.
+    # class="h-full", are free to change without breaking this check).
+    assert 'id="root"' in resp.text
 
 def test_live_run_route_is_unchanged():
     resp = client.get("/app-relay")
     assert resp.status_code == 200
-    assert "<div id=\"root\">" not in resp.text  # still the old static index.html, untouched
+    assert 'id="root"' not in resp.text  # still the old static index.html, untouched
 
 
 @requires_frontend_dist
