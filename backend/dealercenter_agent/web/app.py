@@ -35,6 +35,7 @@ from .auth import invalid_oauth_login_handler, router as auth_router
 from .oauth_redirect import OAuthCallbackRedirectMiddleware
 from .gmail_integration import router as gmail_integration_router
 from .integrations_flowhub import router as integrations_flowhub_router
+from .workflows import router as workflows_router
 from .organizations import router as organizations_router
 from .run_state import RUNS, RunState, _broadcast, active_session_running, claim_active_run, set_main_loop
 from .runner import MfaWaiter, run_inspector_session, run_login_refresh_session, run_pipeline
@@ -50,6 +51,7 @@ app.include_router(users_router)
 app.include_router(organizations_router)
 app.include_router(gmail_integration_router)
 app.include_router(integrations_flowhub_router)
+app.include_router(workflows_router)
 app.add_exception_handler(InvalidOAuthLoginError, invalid_oauth_login_handler)
 app.add_middleware(OAuthCallbackRedirectMiddleware)
 
