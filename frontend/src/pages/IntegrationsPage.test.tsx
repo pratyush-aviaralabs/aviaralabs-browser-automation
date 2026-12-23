@@ -10,6 +10,7 @@ const DC_STATUS = '/integrations/dealercenter-credentials/status';
 const DC_CREDS = '/integrations/dealercenter-credentials';
 const WEBHOOK_KEYS = '/webhook-api-keys';
 const FLOWHUB_STATUS = '/integrations/flowhub/status';
+const FLOWHUB_WORKFLOWS = '/integrations/flowhub/workflows';
 
 interface MockOptions {
   gmail?: unknown;
@@ -331,5 +332,71 @@ describe('IntegrationsPage', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Revoke' })).toBeDisabled();
     });
+  });
+
+  it('lets an admin configure the accounting_rec workflow webhook and schedule', async () => {
+    let workflows: unknown[] = [];
+    const fetchMock = vi.fn((url: string, options?: RequestInit) => {
+      const method = options?.method ?? 'GET';
+      if (url === GMAIL_STATUS && method === 'GET') return jsonResponse(403, {});
+      if (url === FLOWHUB_STATUS && method === 'GET') return jsonResponse(200, { configured: true, webhook_configured: false, username: 'a@acme.com' });
+      if (url === FLOWHUB_WORKFLOWS && method === 'GET') return jsonResponse(200, workflows);
+      if (url === `${FLOWHUB_WORKFLOWS}/accounting_rec` && method === 'PUT') {
+        workflows = [
+          {
+            workflow_key: 'accounting_rec',
+            display_name: 'Accounting (Rec)',
+            report_type: 'REC',
+            store_name: 'Strawberry Fields - DTC',
+            webhook_url: 'https://hook.example.com/a',
+            is_active: true,
+          },
+        ];
+        return jsonResponse(200, { workflow_key: 'accounting_rec' });
+      }
+      if (url === `${FLOWHUB_WORKFLOWS}/accounting_rec/schedule` && method === 'PUT') {
+        return jsonResponse(200, { next_run_at: '2026-12-24T06:00:00' });
+      }
+      return jsonResponse(200, {});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<IntegrationsPage />);
+    const { user } = await openTile('Flowhub');
+
+    await user.type(screen.getByLabelText('Rec Store Name'), 'Strawberry Fields - DTC');
+    await user.type(screen.getByLabelText('Rec Webhook URL'), 'https://hook.example.com/a');
+    await user.click(screen.getByRole('button', { name: 'Save Rec Workflow' }));
+    await screen.findByText('Rec workflow saved.');
+
+    await user.type(screen.getByLabelText('Rec Time of Day'), '06:00');
+    await user.type(screen.getByLabelText('Rec Timezone'), 'America/Denver');
+    await user.click(screen.getByRole('button', { name: 'Save Rec Schedule' }));
+
+    await screen.findByText(/Next run:/);
+
+    const putCall = fetchMock.mock.calls.find(
+      (call) => (call as FetchCall)[0] === `${FLOWHUB_WORKFLOWS}/accounting_rec` && (call as FetchCall)[1]?.method === 'PUT',
+    ) as FetchCall | undefined;
+    expect(putCall).toBeTruthy();
+    expect(JSON.parse(putCall![1]!.body as string)).toEqual({
+      store_name: 'Strawberry Fields - DTC',
+      webhook_url: 'https://hook.example.com/a',
+      signing_secret: undefined,
+    });
+
+    const schedulePutCall = fetchMock.mock.calls.find(
+      (call) => (call as FetchCall)[0] === `${FLOWHUB_WORKFLOWS}/accounting_rec/schedule` && (call as FetchCall)[1]?.method === 'PUT',
+    ) as FetchCall | undefined;
+    expect(schedulePutCall).toBeTruthy();
+    expect(JSON.parse(schedulePutCall![1]!.body as string)).toEqual({
+      frequency_unit: 'DAY',
+      time_of_day: '06:00',
+      timezone: 'America/Denver',
+    });
+
+    // Both Rec and Med sections render, using only the two known
+    // workflow_key values — never a client-constructible arbitrary key.
+    expect(screen.getByLabelText('Med Store Name')).toBeInTheDocument();
   });
 });
