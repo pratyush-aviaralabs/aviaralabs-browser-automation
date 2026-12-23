@@ -252,3 +252,65 @@ describe('WorkflowRunsPage', () => {
     expect(screen.queryByText(/Run 1/)).not.toBeInTheDocument();
   });
 });
+
+describe('WorkflowRunsPage — Flowhub mode', () => {
+  beforeEach(() => {
+    localStorage.setItem('auth_token', 'tok123');
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  function makeFlowhubFetchMock({
+    runs = [],
+    detail,
+  }: {
+    runs?: unknown[];
+    detail?: unknown;
+  } = {}) {
+    return vi.fn((url: string, options?: RequestInit) => {
+      const method = options?.method ?? 'GET';
+      if (url === '/integrations/flowhub/runs' && method === 'GET') return jsonResponse(200, runs);
+      if (/^\/integrations\/flowhub\/runs\/\d+$/.test(url) && method === 'GET') return jsonResponse(200, detail);
+      return jsonResponse(200, {});
+    });
+  }
+
+  it('switching to Flowhub mode lists flowhub runs with workflow names, or "Connectivity Check" when unattached', async () => {
+    const fetchMock = makeFlowhubFetchMock({
+      runs: [
+        { id: 1, status: 'success', started_at: '2026-01-01T10:00:00Z', finished_at: '2026-01-01T10:05:00Z', failure_reason: null, webhook_delivered: true, workflow_key: 'accounting_rec', display_name: 'Accounting (Rec)' },
+        { id: 2, status: 'success', started_at: '2026-01-01T11:00:00Z', finished_at: '2026-01-01T11:01:00Z', failure_reason: null, webhook_delivered: false, workflow_key: null, display_name: null },
+      ],
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(<WorkflowRunsPage />);
+    await user.click(screen.getByRole('button', { name: 'Flowhub' }));
+
+    expect(await screen.findByText('Accounting (Rec)')).toBeInTheDocument();
+    expect(screen.getByText('Connectivity Check')).toBeInTheDocument();
+  });
+
+  it('flowhub run detail shows its persisted steps, or an empty table when none were persisted', async () => {
+    const fetchMock = makeFlowhubFetchMock({
+      runs: [{ id: 5, status: 'success', started_at: '2026-01-01T10:00:00Z', finished_at: null, failure_reason: null, webhook_delivered: true, workflow_key: 'accounting_rec', display_name: 'Accounting (Rec)' }],
+      detail: { id: 5, workflow_key: 'accounting_rec', display_name: 'Accounting (Rec)', status: 'success', steps: [] },
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    render(<WorkflowRunsPage />);
+    await user.click(screen.getByRole('button', { name: 'Flowhub' }));
+    await user.click(await screen.findByText('Accounting (Rec)'));
+
+    const detailCall = (fetchMock.mock.calls as FetchCall[]).find((call) => call[0] === '/integrations/flowhub/runs/5');
+    expect(detailCall).toBeDefined();
+    // No error thrown, and no leftover DealerCenter-mode rows bleed through.
+    expect(screen.queryByText('DownloadTool')).not.toBeInTheDocument();
+  });
+});

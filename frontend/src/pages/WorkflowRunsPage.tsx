@@ -3,8 +3,38 @@ import { ArrowRightCircle } from 'lucide-react';
 import { authFetch } from '../lib/api';
 import DataTable, { type Column } from '../components/ui/DataTable';
 import Badge from '../components/ui/Badge';
+import Button from '../components/ui/Button';
 import Input from '../components/ui/Input';
 import Select from '../components/ui/Select';
+
+interface FlowhubRun {
+  id: number;
+  status: string;
+  started_at: string | null;
+  finished_at: string | null;
+  failure_reason: string | null;
+  webhook_delivered: boolean;
+  workflow_key: string | null;
+  display_name: string | null;
+}
+
+interface FlowhubRunStep {
+  step_order: number;
+  tool_name: string;
+  status: string;
+  output_json: Record<string, unknown>;
+  duration_ms: number | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+interface FlowhubRunDetail {
+  id: number;
+  workflow_key: string | null;
+  display_name: string | null;
+  status: string;
+  steps: FlowhubRunStep[];
+}
 
 interface WorkflowRun {
   id: number;
@@ -93,6 +123,55 @@ function goToLiveRun(invoiceId: number) {
 // panel + inline <script> (lines 42-122, 124-353): same endpoints, same
 // filter/sort/page behavior, same detail-panel load-on-row-click flow.
 export default function WorkflowRunsPage() {
+  const [mode, setMode] = useState<'dealercenter' | 'flowhub'>('dealercenter');
+
+  const [flowhubRuns, setFlowhubRuns] = useState<FlowhubRun[]>([]);
+  const [flowhubLoading, setFlowhubLoading] = useState(true);
+  const [flowhubDetailOpen, setFlowhubDetailOpen] = useState(false);
+  const [flowhubDetail, setFlowhubDetail] = useState<FlowhubRunDetail | null>(null);
+
+  const loadFlowhubRuns = useCallback(async () => {
+    setFlowhubLoading(true);
+    const response = await authFetch('/integrations/flowhub/runs');
+    if (response.ok) setFlowhubRuns(await response.json());
+    setFlowhubLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (mode === 'flowhub') loadFlowhubRuns();
+  }, [mode, loadFlowhubRuns]);
+
+  const loadFlowhubDetail = async (runId: number) => {
+    setFlowhubDetailOpen(true);
+    const response = await authFetch(`/integrations/flowhub/runs/${runId}`);
+    if (response.ok) setFlowhubDetail(await response.json());
+  };
+
+  const flowhubColumns: Column<FlowhubRun>[] = [
+    { key: 'id', header: 'Run #', render: (r) => <span className="font-medium">{r.id}</span> },
+    {
+      key: 'workflow',
+      header: 'Workflow',
+      render: (r) => r.display_name ?? 'Connectivity Check',
+    },
+    { key: 'status', header: 'Status', render: (r) => <Badge status={r.status} map={STATUS_BADGE} /> },
+    { key: 'started_at', header: 'Started', render: (r) => fmtTime(r.started_at) },
+    { key: 'finished_at', header: 'Finished', render: (r) => fmtTime(r.finished_at) },
+  ];
+
+  const flowhubStepColumns: Column<{ step: FlowhubRunStep; index: number }>[] = [
+    { key: 'index', header: 'Step', render: ({ index }) => index },
+    { key: 'tool_name', header: 'Tool', render: ({ step }) => <span className="font-medium">{step.tool_name}</span> },
+    { key: 'status', header: 'Status', render: ({ step }) => <Badge status={step.status} map={STATUS_BADGE} /> },
+    { key: 'duration_ms', header: 'Duration', render: ({ step }) => (step.duration_ms != null ? `${step.duration_ms} ms` : '—') },
+    { key: 'started_at', header: 'Started', render: ({ step }) => fmtTime(step.started_at) },
+    {
+      key: 'details',
+      header: 'Details',
+      render: ({ step }) => Object.entries(step.output_json).map(([k, v]) => `${k}: ${v}`).join(', ') || '—',
+    },
+  ];
+
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(5);
   const [sortBy, setSortBy] = useState('started_at');
@@ -321,10 +400,51 @@ export default function WorkflowRunsPage() {
   return (
     <>
       <div>
-        <div className="sc-page-title">Workflow Runs</div>
+        <div className="sc-page-title">Run Logs</div>
         <div className="sc-page-subtitle">History of automation runs and their step-by-step traces.</div>
       </div>
 
+      <div className="flex items-center gap-2">
+        <Button variant={mode === 'dealercenter' ? 'primary' : 'outline'} size="sm" onClick={() => setMode('dealercenter')}>
+          DealerCenter
+        </Button>
+        <Button variant={mode === 'flowhub' ? 'primary' : 'outline'} size="sm" onClick={() => setMode('flowhub')}>
+          Flowhub
+        </Button>
+      </div>
+
+      {mode === 'flowhub' && (
+        <>
+          <DataTable
+            columns={flowhubColumns}
+            rows={flowhubRuns}
+            getRowKey={(r) => r.id}
+            loading={flowhubLoading}
+            onRowClick={(r) => loadFlowhubDetail(r.id)}
+          />
+          {flowhubDetailOpen && (
+            <div className="sc-card p-4">
+              <div className="flex items-center justify-between mb-3">
+                <div className="font-medium text-sm">
+                  Run {flowhubDetail?.id ?? ''} — {flowhubDetail?.display_name ?? 'Connectivity Check'}
+                </div>
+                <button type="button" className="sc-btn sc-btn-secondary sc-btn-sm" onClick={() => setFlowhubDetailOpen(false)}>
+                  Close ✕
+                </button>
+              </div>
+              <DataTable
+                columns={flowhubStepColumns}
+                rows={(flowhubDetail?.steps ?? []).map((step, i) => ({ step, index: i + 1 }))}
+                getRowKey={({ index }) => index}
+                loading={false}
+              />
+            </div>
+          )}
+        </>
+      )}
+
+      {mode === 'dealercenter' && (
+      <>
       <div className="flex items-center gap-3">
         <Input
           type="search"
@@ -395,6 +515,8 @@ export default function WorkflowRunsPage() {
             />
           )}
         </div>
+      )}
+      </>
       )}
     </>
   );
