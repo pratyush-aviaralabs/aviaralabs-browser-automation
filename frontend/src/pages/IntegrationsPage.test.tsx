@@ -399,4 +399,48 @@ describe('IntegrationsPage', () => {
     // workflow_key values — never a client-constructible arbitrary key.
     expect(screen.getByLabelText('Med Store Name')).toBeInTheDocument();
   });
+
+  it('shows an already-configured schedule on load instead of blank Time of Day/Timezone fields', async () => {
+    // Confirmed live (2026-12-24): a schedule set directly on the backend
+    // (outside this form) rendered as blank "--:--"/empty fields on page
+    // load, even though the scheduler was honoring it — the list
+    // endpoint's response just never got read into form state.
+    const fetchMock = vi.fn((url: string, options?: RequestInit) => {
+      const method = options?.method ?? 'GET';
+      if (url === GMAIL_STATUS && method === 'GET') return jsonResponse(403, {});
+      if (url === FLOWHUB_STATUS && method === 'GET') return jsonResponse(200, { configured: true, webhook_configured: false, username: 'a@acme.com' });
+      if (url === FLOWHUB_WORKFLOWS && method === 'GET') {
+        return jsonResponse(200, [
+          {
+            workflow_key: 'accounting_rec',
+            display_name: 'Accounting (Rec)',
+            report_type: 'REC',
+            store_name: 'Strawberry Fields - DTC',
+            webhook_url: 'https://hook.example.com/a',
+            is_active: true,
+            schedule: { frequency_unit: 'DAY', time_of_day: '09:45', timezone: 'Asia/Kolkata', next_run_at: '2026-12-24T04:15:00', is_active: true },
+          },
+          {
+            workflow_key: 'accounting_med',
+            display_name: 'Accounting (Med)',
+            report_type: 'MED',
+            store_name: 'Strawberry Fields - DTC',
+            webhook_url: 'https://hook.example.com/b',
+            is_active: true,
+            schedule: { frequency_unit: 'DAY', time_of_day: '09:50', timezone: 'Asia/Kolkata', next_run_at: '2026-12-24T04:20:00', is_active: true },
+          },
+        ]);
+      }
+      return jsonResponse(200, {});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<IntegrationsPage />);
+    await openTile('Flowhub');
+
+    expect(await screen.findByLabelText('Rec Time of Day')).toHaveValue('09:45');
+    expect(screen.getByLabelText('Rec Timezone')).toHaveValue('Asia/Kolkata');
+    expect(screen.getByLabelText('Med Time of Day')).toHaveValue('09:50');
+    expect(screen.getByLabelText('Med Timezone')).toHaveValue('Asia/Kolkata');
+  });
 });

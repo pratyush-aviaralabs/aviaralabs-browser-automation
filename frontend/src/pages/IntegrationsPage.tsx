@@ -29,6 +29,14 @@ interface FlowhubStatus {
   webhook_configured: boolean;
 }
 
+interface FlowhubWorkflowSchedule {
+  frequency_unit: string;
+  time_of_day: string;
+  timezone: string;
+  next_run_at: string | null;
+  is_active: boolean;
+}
+
 interface FlowhubWorkflow {
   workflow_key: string;
   display_name: string;
@@ -36,6 +44,7 @@ interface FlowhubWorkflow {
   store_name: string;
   webhook_url: string;
   is_active: boolean;
+  schedule: FlowhubWorkflowSchedule | null;
 }
 
 interface WebhookKey {
@@ -191,11 +200,21 @@ function IntegrationsContent() {
     if (rec) {
       setRecStoreName(rec.store_name);
       setRecWebhookUrl(rec.webhook_url);
+      if (rec.schedule) {
+        setRecTimeOfDay(rec.schedule.time_of_day);
+        setRecTimezone(rec.schedule.timezone);
+        setRecNextRunAt(rec.schedule.next_run_at);
+      }
     }
     const med = data.find((w) => w.workflow_key === 'accounting_med');
     if (med) {
       setMedStoreName(med.store_name);
       setMedWebhookUrl(med.webhook_url);
+      if (med.schedule) {
+        setMedTimeOfDay(med.schedule.time_of_day);
+        setMedTimezone(med.schedule.timezone);
+        setMedNextRunAt(med.schedule.next_run_at);
+      }
     }
   }, []);
 

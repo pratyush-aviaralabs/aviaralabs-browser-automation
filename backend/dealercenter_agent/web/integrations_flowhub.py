@@ -273,10 +273,25 @@ def flowhub_list_workflows(actor: User = Depends(require_admin_or_above)):
         if integration is None:
             return []
         workflows = session.scalars(select(IntegrationWorkflow).where(IntegrationWorkflow.integration_id == integration.id)).all()
-        return [
-            {"workflow_key": w.workflow_key, "display_name": w.display_name, "report_type": w.report_type, "store_name": w.store_name, "webhook_url": w.webhook_url, "is_active": w.is_active}
-            for w in workflows
-        ]
+        result = []
+        for w in workflows:
+            schedule = session.scalars(
+                select(IntegrationWorkflowSchedule).where(IntegrationWorkflowSchedule.integration_workflow_id == w.id)
+            ).first()
+            result.append({
+                "workflow_key": w.workflow_key, "display_name": w.display_name, "report_type": w.report_type,
+                "store_name": w.store_name, "webhook_url": w.webhook_url, "is_active": w.is_active,
+                "schedule": (
+                    {
+                        "frequency_unit": schedule.frequency_unit, "time_of_day": schedule.time_of_day,
+                        "timezone": schedule.timezone, "next_run_at": schedule.next_run_at.isoformat() if schedule.next_run_at else None,
+                        "is_active": schedule.is_active,
+                    }
+                    if schedule is not None
+                    else None
+                ),
+            })
+        return result
 
 
 @router.put("/integrations/flowhub/workflows/{workflow_key}")

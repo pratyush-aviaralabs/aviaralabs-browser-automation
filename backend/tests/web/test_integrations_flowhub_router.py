@@ -264,3 +264,31 @@ def test_schedule_upsert_sets_next_run_at(app, client, db_session):
     )
     assert response.status_code == 200
     assert response.json()["next_run_at"] is not None
+
+
+def test_list_workflows_includes_schedule_so_the_integrations_page_can_show_it(app, client, db_session):
+    # Confirmed live (2026-12-24): a schedule set directly in the DB (or
+    # via the schedule PUT) never showed up on the Integrations page —
+    # the Rec/Med Time of Day and Timezone fields rendered blank even
+    # though the schedule was real and the scheduler tick was honoring
+    # it, because this list endpoint never returned schedule fields at
+    # all for the frontend to populate the form with.
+    tenant = _make_tenant(db_session)
+    admin = _make_admin(db_session, tenant_id=tenant.id)
+    _acting_as(app, admin)
+    client.put("/integrations/flowhub/workflows/accounting_rec", json={"store_name": "X", "webhook_url": "https://hook.example.com/a"})
+
+    before = client.get("/integrations/flowhub/workflows").json()
+    rec_before = next(w for w in before if w["workflow_key"] == "accounting_rec")
+    assert rec_before["schedule"] is None
+
+    client.put(
+        "/integrations/flowhub/workflows/accounting_rec/schedule",
+        json={"frequency_unit": "DAY", "time_of_day": "09:45", "timezone": "Asia/Kolkata"},
+    )
+
+    after = client.get("/integrations/flowhub/workflows").json()
+    rec_after = next(w for w in after if w["workflow_key"] == "accounting_rec")
+    assert rec_after["schedule"]["time_of_day"] == "09:45"
+    assert rec_after["schedule"]["timezone"] == "Asia/Kolkata"
+    assert rec_after["schedule"]["next_run_at"] is not None
