@@ -18,6 +18,7 @@ requires_frontend_dist = pytest.mark.skipif(
     # Clean paths — this SPA's own canonical URLs.
     "/login",
     "/app-relay/invoices",
+    "/app-relay/workflows",
     "/app-relay/workflow-runs",
     "/app-relay/schedulers",
     "/app-relay/integrations",
@@ -28,6 +29,7 @@ requires_frontend_dist = pytest.mark.skipif(
     # OAuth callback target) keep working unchanged.
     "/login.html",
     "/app-relay/invoices.html",
+    "/app-relay/workflows.html",
     "/app-relay/workflow-runs.html",
     "/app-relay/schedulers.html",
     "/app-relay/integrations.html",

@@ -230,6 +230,12 @@ async def invoices_page():
     return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
 
 
+@app.get("/app-relay/workflows.html")
+@app.get("/app-relay/workflows")
+async def workflows_page():
+    return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
+
+
 # Allow-listed, not interpolated directly into SQL — the UI's sort
 # dropdown/column-header clicks send sort_by as a plain string, so this
 # mapping is what keeps that from ever becoming an arbitrary-column
