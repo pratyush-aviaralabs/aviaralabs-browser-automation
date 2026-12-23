@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from ..auth.backend import current_active_user, require_admin_or_above, require_superadmin
+from ..auth.tenancy import effective_tenant_id
 from ..config import DBConfig
 from ..db.engine import get_session_factory
 from ..db.models import ROLE_SUPERADMIN, Tenant, User
@@ -119,11 +120,9 @@ def switch_organization(body: SwitchOrganizationRequest, actor: User = Depends(r
 def list_users(actor: User = Depends(require_admin_or_above)):
     with _SESSION_FACTORY() as session:
         query = session.query(User)
-        if actor.role == ROLE_SUPERADMIN:
-            if actor.last_used_tenant_id is not None:
-                query = query.filter(User.tenant_id == actor.last_used_tenant_id)
-        else:
-            query = query.filter(User.tenant_id == actor.tenant_id)
+        tenant_id = effective_tenant_id(actor)
+        if tenant_id is not None:
+            query = query.filter(User.tenant_id == tenant_id)
         return [_to_response(u) for u in query.all()]
 
 

@@ -76,7 +76,9 @@ def run_due_schedulers(now: datetime | None = None) -> list[int]:
                 # rescheduled since the scan above — nothing to do.
                 continue
 
-            invoice_query = select(Invoice).where(Invoice.status == scheduler.target_status)
+            invoice_query = select(Invoice).where(
+                Invoice.status == scheduler.target_status, Invoice.tenant_id == scheduler.tenant_id
+            )
             # Only meaningful for target_status == FAILED — confirmed
             # required (2026-11-24): Aviara Connect gives up watching
             # its own callback after ~30h, so re-queueing a FAILED

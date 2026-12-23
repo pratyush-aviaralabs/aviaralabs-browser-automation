@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 
 from ..auth.backend import current_active_user
+from ..auth.tenancy import effective_tenant_id
 from ..config import DBConfig
 from ..db.engine import get_session_factory
 from ..db.models import Scheduler, SchedulerOccurrence, SchedulerRun, Tenant, User
@@ -105,6 +106,20 @@ def _replace_occurrences(session, scheduler: Scheduler, occurrences: list[dict])
         )
 
 
+def _get_scoped_scheduler(session, scheduler_id: int, user: User) -> Scheduler | None:
+    """Loads a scheduler, but only if it belongs to the actor's
+    effective tenant (or always, for a superadmin with no acting-as
+    org) — returns None otherwise, same as "not found", so a plain
+    admin can't tell another org's scheduler even exists by probing ids."""
+    scheduler = session.get(Scheduler, scheduler_id)
+    if scheduler is None:
+        return None
+    tenant_id = effective_tenant_id(user)
+    if tenant_id is not None and scheduler.tenant_id != tenant_id:
+        return None
+    return scheduler
+
+
 @router.get("/timezones")
 def list_timezones(user: User = Depends(current_active_user)):
     return {"items": [{"value": "UTC", "label": "UTC"}, *US_TIMEZONES]}
@@ -113,7 +128,11 @@ def list_timezones(user: User = Depends(current_active_user)):
 @router.get("/schedulers")
 def list_schedulers(user: User = Depends(current_active_user)):
     with _SESSION_FACTORY() as session:
-        schedulers = session.scalars(select(Scheduler).order_by(Scheduler.id)).all()
+        query = select(Scheduler).order_by(Scheduler.id)
+        tenant_id = effective_tenant_id(user)
+        if tenant_id is not None:
+            query = query.where(Scheduler.tenant_id == tenant_id)
+        schedulers = session.scalars(query).all()
         return {"items": [_scheduler_to_dict(session, sc) for sc in schedulers]}
 
 
@@ -124,7 +143,12 @@ def create_scheduler(body: dict, user: User = Depends(current_active_user)):
 
     target_status = body.get("target_status", s.READY_FOR_PROCESSING)
     with _SESSION_FACTORY() as session:
-        tenant = _get_or_create_default_tenant(session)
+        tenant_id = effective_tenant_id(user)
+        # Superadmin with no acting-as org (tenant_id is None) falls back
+        # to the shared default tenant — same "no org selected" meaning
+        # as list_schedulers' unfiltered view, just needing a concrete
+        # row to attach to since Scheduler.tenant_id isn't nullable.
+        tenant = session.get(Tenant, tenant_id) if tenant_id is not None else _get_or_create_default_tenant(session)
         scheduler = Scheduler(
             tenant_id=tenant.id,
             name=body.get("name") or "Untitled scheduler",
@@ -148,7 +172,7 @@ def create_scheduler(body: dict, user: User = Depends(current_active_user)):
 @router.patch("/schedulers/{scheduler_id}")
 def update_scheduler(scheduler_id: int, body: dict, user: User = Depends(current_active_user)):
     with _SESSION_FACTORY() as session:
-        scheduler = session.get(Scheduler, scheduler_id)
+        scheduler = _get_scoped_scheduler(session, scheduler_id, user)
         if scheduler is None:
             raise HTTPException(404, "scheduler not found")
 
@@ -200,7 +224,7 @@ def update_scheduler(scheduler_id: int, body: dict, user: User = Depends(current
 @router.delete("/schedulers/{scheduler_id}")
 def delete_scheduler(scheduler_id: int, user: User = Depends(current_active_user)):
     with _SESSION_FACTORY() as session:
-        scheduler = session.get(Scheduler, scheduler_id)
+        scheduler = _get_scoped_scheduler(session, scheduler_id, user)
         if scheduler is None:
             raise HTTPException(404, "scheduler not found")
         session.query(SchedulerRun).filter(SchedulerRun.scheduler_id == scheduler_id).delete()
@@ -213,7 +237,7 @@ def delete_scheduler(scheduler_id: int, user: User = Depends(current_active_user
 @router.get("/schedulers/{scheduler_id}/runs")
 def list_scheduler_runs(scheduler_id: int, limit: int = 20, user: User = Depends(current_active_user)):
     with _SESSION_FACTORY() as session:
-        if session.get(Scheduler, scheduler_id) is None:
+        if _get_scoped_scheduler(session, scheduler_id, user) is None:
             raise HTTPException(404, "scheduler not found")
         runs = session.scalars(
             select(SchedulerRun)

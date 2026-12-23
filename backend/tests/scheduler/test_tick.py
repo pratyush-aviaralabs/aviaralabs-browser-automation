@@ -86,6 +86,38 @@ def _make_invoice(session_factory, status, created_at=None) -> int:
         return invoice.id
 
 
+def test_due_scheduler_does_not_queue_another_tenants_matching_invoice(db):
+    session_factory, fake_queue = db
+    with session_factory() as session:
+        other_tenant = Tenant(name="Other Org")
+        session.add(other_tenant)
+        session.commit()
+        other_tenant_id = other_tenant.id
+
+    with session_factory() as session:
+        other_invoice = Invoice(
+            tenant_id=other_tenant_id,
+            invoice_number="OTHER-1",
+            vendor_name="Someone Else",
+            grand_total=10,
+            invoice_date=date(2026, 11, 18),
+            status=s.READY_FOR_PROCESSING,
+            callback_url="https://example.com/callback/other/",
+        )
+        session.add(other_invoice)
+        session.commit()
+        other_invoice_id = other_invoice.id
+
+    scheduler_id = _make_scheduler(session_factory, next_run_at=datetime(2026, 11, 18, 9, 0))
+
+    tick.run_due_schedulers(now=datetime(2026, 11, 18, 9, 0, 30))
+
+    with session_factory() as session:
+        other_invoice = session.get(Invoice, other_invoice_id)
+        assert other_invoice.status == s.READY_FOR_PROCESSING  # untouched
+    assert fake_queue.enqueued == []
+
+
 def test_due_scheduler_queues_matching_invoices_and_logs_a_run(db):
     session_factory, fake_queue = db
     invoice_id = _make_invoice(session_factory, s.READY_FOR_PROCESSING)

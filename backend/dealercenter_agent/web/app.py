@@ -21,6 +21,7 @@ from fastapi_users_db_sqlalchemy import SQLAlchemyUserDatabase
 
 from ..auth import users as auth_users_module
 from ..auth.backend import current_active_user, user_from_token
+from ..auth.tenancy import effective_tenant_id
 from ..auth.users import InvalidOAuthLoginError, UserManager
 from ..config import DBConfig, StorageConfig
 from ..db.engine import get_session_factory
@@ -34,6 +35,7 @@ from ..workflow.jobs import process_workflow_run
 from .auth import invalid_oauth_login_handler, router as auth_router
 from .oauth_redirect import OAuthCallbackRedirectMiddleware
 from .gmail_integration import router as gmail_integration_router
+from .integrations_flowhub import router as integrations_flowhub_router
 from .organizations import router as organizations_router
 from .runner import MfaWaiter, run_inspector_session, run_login_refresh_session, run_pipeline
 from .schedulers import router as schedulers_router
@@ -47,6 +49,7 @@ app.include_router(auth_router)
 app.include_router(users_router)
 app.include_router(organizations_router)
 app.include_router(gmail_integration_router)
+app.include_router(integrations_flowhub_router)
 app.add_exception_handler(InvalidOAuthLoginError, invalid_oauth_login_handler)
 app.add_middleware(OAuthCallbackRedirectMiddleware)
 
@@ -283,6 +286,10 @@ async def list_invoices(
     with _SESSION_FACTORY() as session:
         query = select(Invoice)
         count_query = select(func.count()).select_from(Invoice)
+        tenant_id = effective_tenant_id(user)
+        if tenant_id is not None:
+            query = query.where(Invoice.tenant_id == tenant_id)
+            count_query = count_query.where(Invoice.tenant_id == tenant_id)
         if status:
             query = query.where(Invoice.status == status)
             count_query = count_query.where(Invoice.status == status)
@@ -332,6 +339,9 @@ async def list_invoices(
 def invoices_status_by_prefix(prefix: str, user: User = Depends(current_active_user)):
     with _SESSION_FACTORY() as session:
         matches = select(Invoice).where(Invoice.invoice_number.like(f"{prefix}%"))
+        tenant_id = effective_tenant_id(user)
+        if tenant_id is not None:
+            matches = matches.where(Invoice.tenant_id == tenant_id)
         total = session.scalar(select(func.count()).select_from(matches.subquery()))
         ready = session.scalar(
             select(func.count()).select_from(matches.where(Invoice.status == s.READY_FOR_PROCESSING).subquery())
@@ -351,12 +361,11 @@ def invoices_failure_categories(user: User = Depends(current_active_user)):
     dropdown. Registered before /invoices/{invoice_id} — same
     registration-order reasoning as status-by-prefix above."""
     with _SESSION_FACTORY() as session:
-        rows = session.execute(
-            select(Invoice.failure_category, func.count())
-            .where(Invoice.failure_category.is_not(None))
-            .group_by(Invoice.failure_category)
-            .order_by(func.count().desc())
-        ).all()
+        query = select(Invoice.failure_category, func.count()).where(Invoice.failure_category.is_not(None))
+        tenant_id = effective_tenant_id(user)
+        if tenant_id is not None:
+            query = query.where(Invoice.tenant_id == tenant_id)
+        rows = session.execute(query.group_by(Invoice.failure_category).order_by(func.count().desc())).all()
     return {"categories": [{"category": category, "count": count} for category, count in rows]}
 
 
@@ -384,10 +393,14 @@ def bulk_run_invoices(body: dict, user: User = Depends(current_active_user)):
 
     queued_ids: list[int] = []
     skipped: list[dict] = []
+    tenant_id = effective_tenant_id(user)
     with _SESSION_FACTORY() as session:
         for invoice_id in invoice_ids:
             invoice = session.get(Invoice, invoice_id)
-            if invoice is None:
+            # A tenant mismatch reads identically to "not found" — a
+            # plain admin must not learn another org's invoice exists
+            # just by trying to queue its id.
+            if invoice is None or (tenant_id is not None and invoice.tenant_id != tenant_id):
                 skipped.append({"id": invoice_id, "reason": "not found"})
                 continue
             if invoice.status in _NOT_QUEUEABLE_STATUSES:
@@ -410,9 +423,10 @@ def sync_invoice_callback(invoice_id: int, user: User = Depends(current_active_u
     CURRENT status to its callback_url on demand, for when the
     automated callback never arrived or the sender wants to re-confirm
     without re-running the whole workflow."""
+    tenant_id = effective_tenant_id(user)
     with _SESSION_FACTORY() as session:
         invoice = session.get(Invoice, invoice_id)
-        if invoice is None:
+        if invoice is None or (tenant_id is not None and invoice.tenant_id != tenant_id):
             raise HTTPException(404, "invoice not found")
 
         result = dealercenter_result_for_invoice(session, invoice)
@@ -430,9 +444,10 @@ def sync_invoice_callback(invoice_id: int, user: User = Depends(current_active_u
 
 @app.get("/invoices/{invoice_id}")
 async def get_invoice(invoice_id: int, user: User = Depends(current_active_user)):
+    tenant_id = effective_tenant_id(user)
     with _SESSION_FACTORY() as session:
         invoice = session.get(Invoice, invoice_id)
-    if invoice is None:
+    if invoice is None or (tenant_id is not None and invoice.tenant_id != tenant_id):
         raise HTTPException(404, "invoice not found")
     return _invoice_to_dict(invoice)
 
@@ -487,12 +502,15 @@ def workflow_runs_failure_categories(user: User = Depends(current_active_user)):
     /workflow-runs/{run_id} — same registration-order reasoning as
     status-by-prefix."""
     with _SESSION_FACTORY() as session:
-        rows = session.execute(
-            select(WorkflowRun.failure_category, func.count())
-            .where(WorkflowRun.failure_category.is_not(None))
-            .group_by(WorkflowRun.failure_category)
-            .order_by(func.count().desc())
-        ).all()
+        query = select(WorkflowRun.failure_category, func.count()).where(WorkflowRun.failure_category.is_not(None))
+        tenant_id = effective_tenant_id(user)
+        if tenant_id is not None:
+            # WorkflowRun has no tenant_id of its own — resolve through
+            # its invoice, same join style /workflow-runs' own search
+            # already uses for invoice_number.
+            matching_invoice_ids = select(Invoice.id).where(Invoice.tenant_id == tenant_id)
+            query = query.where(WorkflowRun.invoice_id.in_(matching_invoice_ids))
+        rows = session.execute(query.group_by(WorkflowRun.failure_category).order_by(func.count().desc())).all()
     return {"categories": [{"category": category, "count": count} for category, count in rows]}
 
 
@@ -515,6 +533,11 @@ async def list_workflow_runs(
     with _SESSION_FACTORY() as session:
         query = select(WorkflowRun)
         count_query = select(func.count()).select_from(WorkflowRun)
+        tenant_id = effective_tenant_id(user)
+        if tenant_id is not None:
+            tenant_invoice_ids = select(Invoice.id).where(Invoice.tenant_id == tenant_id)
+            query = query.where(WorkflowRun.invoice_id.in_(tenant_invoice_ids))
+            count_query = count_query.where(WorkflowRun.invoice_id.in_(tenant_invoice_ids))
         if status:
             query = query.where(WorkflowRun.status == status)
             count_query = count_query.where(WorkflowRun.status == status)
@@ -553,11 +576,14 @@ async def list_workflow_runs(
 
 @app.get("/workflow-runs/{run_id}")
 async def get_workflow_run(run_id: int, user: User = Depends(current_active_user)):
+    tenant_id = effective_tenant_id(user)
     with _SESSION_FACTORY() as session:
         run = session.get(WorkflowRun, run_id)
         if run is None:
             raise HTTPException(404, "workflow run not found")
         invoice = session.get(Invoice, run.invoice_id)
+        if tenant_id is not None and (invoice is None or invoice.tenant_id != tenant_id):
+            raise HTTPException(404, "workflow run not found")
         workflow = session.get(Workflow, run.workflow_id)
         steps = session.scalars(
             select(ToolRun)

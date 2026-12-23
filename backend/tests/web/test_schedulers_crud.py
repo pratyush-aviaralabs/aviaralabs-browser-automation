@@ -5,7 +5,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from dealercenter_agent.auth.backend import current_active_user
-from dealercenter_agent.db.models import Base, ROLE_SUPERADMIN, User
+from dealercenter_agent.db.models import Base, ROLE_ADMIN, ROLE_SUPERADMIN, Tenant, User
 from dealercenter_agent.web import app as app_module
 from dealercenter_agent.web import schedulers as schedulers_module
 
@@ -24,6 +24,37 @@ def client(monkeypatch):
     app_module.app.dependency_overrides[current_active_user] = lambda: active_user
 
     yield TestClient(app_module.app)
+    app_module.app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def two_tenant_clients(monkeypatch):
+    engine = create_engine("sqlite:///:memory:", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(schedulers_module, "_SESSION_FACTORY", session_factory)
+
+    with session_factory() as session:
+        tenant_a = Tenant(name="A")
+        tenant_b = Tenant(name="B")
+        session.add_all([tenant_a, tenant_b])
+        session.commit()
+        tenant_a_id, tenant_b_id = tenant_a.id, tenant_b.id
+
+    admin_a = User(
+        email="a@test.com", hashed_password="x", is_active=True, is_superuser=False,
+        is_verified=True, role=ROLE_ADMIN, tenant_id=tenant_a_id,
+    )
+    admin_b = User(
+        email="b@test.com", hashed_password="x", is_active=True, is_superuser=False,
+        is_verified=True, role=ROLE_ADMIN, tenant_id=tenant_b_id,
+    )
+
+    def _as(user):
+        app_module.app.dependency_overrides[current_active_user] = lambda: user
+        return TestClient(app_module.app)
+
+    yield _as, admin_a, admin_b
     app_module.app.dependency_overrides.clear()
 
 
@@ -203,6 +234,40 @@ def test_update_scheduler_rejects_unknown_timezone(client):
     created = client.post("/schedulers", json=DAILY_PAYLOAD).json()
     resp = client.patch(f"/schedulers/{created['id']}", json={"timezone": "Not/AZone"})
     assert resp.status_code == 422
+
+
+def test_an_admins_scheduler_is_created_under_their_own_tenant_not_the_default(two_tenant_clients):
+    client_fn, admin_a, admin_b = two_tenant_clients
+    created = client_fn(admin_a).post("/schedulers", json=DAILY_PAYLOAD).json()
+
+    # admin_b must not see admin_a's scheduler in their own list
+    assert client_fn(admin_b).get("/schedulers").json()["items"] == []
+    assert client_fn(admin_a).get("/schedulers").json()["items"][0]["id"] == created["id"]
+
+
+def test_admin_cannot_update_another_tenants_scheduler(two_tenant_clients):
+    client_fn, admin_a, admin_b = two_tenant_clients
+    created = client_fn(admin_a).post("/schedulers", json=DAILY_PAYLOAD).json()
+
+    resp = client_fn(admin_b).patch(f"/schedulers/{created['id']}", json={"is_active": False})
+    assert resp.status_code == 404
+
+
+def test_admin_cannot_delete_another_tenants_scheduler(two_tenant_clients):
+    client_fn, admin_a, admin_b = two_tenant_clients
+    created = client_fn(admin_a).post("/schedulers", json=DAILY_PAYLOAD).json()
+
+    resp = client_fn(admin_b).delete(f"/schedulers/{created['id']}")
+    assert resp.status_code == 404
+    assert client_fn(admin_a).get("/schedulers").json()["items"][0]["id"] == created["id"]
+
+
+def test_admin_cannot_view_another_tenants_scheduler_runs(two_tenant_clients):
+    client_fn, admin_a, admin_b = two_tenant_clients
+    created = client_fn(admin_a).post("/schedulers", json=DAILY_PAYLOAD).json()
+
+    resp = client_fn(admin_b).get(f"/schedulers/{created['id']}/runs")
+    assert resp.status_code == 404
 
 
 def test_timezones_endpoint_lists_utc_first_then_us_zones(client):
