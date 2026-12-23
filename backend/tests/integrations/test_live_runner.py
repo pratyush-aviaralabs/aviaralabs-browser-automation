@@ -1,3 +1,4 @@
+import json
 import queue
 import threading
 
@@ -90,6 +91,25 @@ def test_runs_tool_chain_and_delivers_webhook_then_enters_interactive_loop(monke
     # shared _log() helper like every other step, not a raw emit().
     webhook_log = next(e for e in events if e.get("tool") == "WebhookDelivery")
     assert "ts" in webhook_log and webhook_log["ts"] is not None
+
+    # Confirmed live (2026-12-24): FlowhubCategorySalesDownloadTool's
+    # result.data carries raw csv_bytes, which websockets.send_json()
+    # can't JSON-encode — _safe_send's blanket except swallowed the
+    # resulting TypeError, so the Live Run UI silently never showed a
+    # log line for this step at all, even though the download succeeded.
+    # Every logged event must be JSON-serializable so that failure mode
+    # can't recur, and the UI needs a way to confirm the download
+    # actually happened (filename + size) instead of raw bytes.
+    csv_log = next(e for e in events if e.get("tool") == "FlowhubCategorySalesDownloadTool")
+    json.dumps(csv_log)
+    assert csv_log["status"] == "success"
+    assert csv_log["data"]["filename"] == "r.csv"
+    assert csv_log["data"]["csv_size_bytes"] == 2
+    assert "csv_bytes" not in csv_log["data"]
+
+    # The two report types (Rec/Med) use different webhook URLs — the
+    # Live Run log should show which one a delivery actually went to.
+    assert webhook_log["data"]["webhook_url"] == "https://hook.example.com/x"
 
     with db() as session:
         run = session.get(IntegrationRun, run_id)

@@ -10,6 +10,7 @@ from ..config import DBConfig
 from ..db.engine import get_session_factory
 from ..db.models import IntegrationRun
 from ..queue.session_lock import release_session_lock, try_acquire_session_lock
+from ..tools.base import ToolResult
 from ..tools.flowhub_accounting_report_tool import FlowhubAccountingReportTool
 from ..tools.flowhub_category_sales_download_tool import FlowhubCategorySalesDownloadTool
 from ..tools.flowhub_login_tool import FlowhubLoginTool
@@ -83,18 +84,34 @@ def run_flowhub_pipeline(
                 tracking_emit, "FlowhubAccountingReportTool",
                 lambda: FlowhubAccountingReportTool().run(driver, date=date, store_name=store_name, report_type=report_type),
             )
-            csv_result = _run_step(
-                tracking_emit, "FlowhubCategorySalesDownloadTool",
-                lambda: FlowhubCategorySalesDownloadTool().run(driver, date=date, store_name=store_name, report_type=report_type),
-            )
+            csv_bytes_holder: list[bytes] = []
+
+            def _download_csv() -> ToolResult:
+                result = FlowhubCategorySalesDownloadTool().run(driver, date=date, store_name=store_name, report_type=report_type)
+                csv_bytes_holder.append(result.data["csv_bytes"])
+                # Confirmed live (2026-12-24): raw csv_bytes in a logged
+                # step's data can't be JSON-encoded by ws.send_json — the
+                # resulting TypeError was silently swallowed by
+                # _safe_send's blanket except, so the Live Run UI never
+                # showed this step at all even though the download
+                # succeeded. Log filename/size only; the real bytes
+                # travel via csv_bytes_holder.
+                sanitized_data = {k: v for k, v in result.data.items() if k != "csv_bytes"}
+                sanitized_data["csv_size_bytes"] = len(result.data["csv_bytes"])
+                return ToolResult(status=result.status, data=sanitized_data, reason=result.reason)
+
+            csv_result = _run_step(tracking_emit, "FlowhubCategorySalesDownloadTool", _download_csv)
 
             if accounting_result is not None and csv_result is not None:
                 delivered, status_code = deliver_workflow_webhook(
                     webhook_url, encrypted_webhook_secret,
                     fields={"date": accounting_result.data["date"], "CASH": accounting_result.data["CASH"], "DEBIT": accounting_result.data["DEBIT"], "AEROPAY": accounting_result.data["AEROPAY"]},
-                    file_name=csv_result.data["filename"], file_bytes=csv_result.data["csv_bytes"],
+                    file_name=csv_result.data["filename"], file_bytes=csv_bytes_holder[0],
                 )
-                _log(tracking_emit, "WebhookDelivery", "success" if delivered else "failed", data={"response_status": status_code})
+                _log(
+                    tracking_emit, "WebhookDelivery", "success" if delivered else "failed",
+                    data={"response_status": status_code, "webhook_url": webhook_url},
+                )
                 write_back("success", webhook_delivered=delivered, webhook_response_status=status_code)
             else:
                 write_back("failed")
