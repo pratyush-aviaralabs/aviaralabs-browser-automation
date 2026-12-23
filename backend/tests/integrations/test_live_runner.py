@@ -84,6 +84,13 @@ def test_runs_tool_chain_and_delivers_webhook_then_enters_interactive_loop(monke
     assert len(delivered_calls) == 1
     assert len(loop_calls) == 1
 
+    # Confirmed live (2026-12-24): a hand-built log dict for
+    # WebhookDelivery omitted "ts", which the frontend needs to render
+    # a real time instead of "[Invalid Date]" — must go through the
+    # shared _log() helper like every other step, not a raw emit().
+    webhook_log = next(e for e in events if e.get("tool") == "WebhookDelivery")
+    assert "ts" in webhook_log and webhook_log["ts"] is not None
+
     with db() as session:
         run = session.get(IntegrationRun, run_id)
         assert run.status == "success"

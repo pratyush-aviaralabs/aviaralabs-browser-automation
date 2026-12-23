@@ -13,7 +13,7 @@ from ..queue.session_lock import release_session_lock, try_acquire_session_lock
 from ..tools.flowhub_accounting_report_tool import FlowhubAccountingReportTool
 from ..tools.flowhub_category_sales_download_tool import FlowhubCategorySalesDownloadTool
 from ..tools.flowhub_login_tool import FlowhubLoginTool
-from ..web.runner import _interactive_loop, _run_step, _start_screencast
+from ..web.runner import _interactive_loop, _log, _run_step, _start_screencast
 from .webhook_delivery import deliver_workflow_webhook
 
 _SESSION_FACTORY = get_session_factory(DBConfig())
@@ -64,7 +64,7 @@ def run_flowhub_pipeline(
     lock_token = try_acquire_session_lock(lock_key=lock_key)
     if lock_token is None:
         last_failure_reason[0] = "another Flowhub session for this organization is already active"
-        tracking_emit({"type": "log", "tool": "SessionLock", "status": "failed", "reason": last_failure_reason[0]})
+        _log(tracking_emit, "SessionLock", "failed", reason=last_failure_reason[0])
         write_back("failed")
         tracking_emit({"type": "done"})
         return
@@ -94,7 +94,7 @@ def run_flowhub_pipeline(
                     fields={"date": accounting_result.data["date"], "CASH": accounting_result.data["CASH"], "DEBIT": accounting_result.data["DEBIT"], "AEROPAY": accounting_result.data["AEROPAY"]},
                     file_name=csv_result.data["filename"], file_bytes=csv_result.data["csv_bytes"],
                 )
-                tracking_emit({"type": "log", "tool": "WebhookDelivery", "status": "success" if delivered else "failed", "data": {"response_status": status_code}})
+                _log(tracking_emit, "WebhookDelivery", "success" if delivered else "failed", data={"response_status": status_code})
                 write_back("success", webhook_delivered=delivered, webhook_response_status=status_code)
             else:
                 write_back("failed")
