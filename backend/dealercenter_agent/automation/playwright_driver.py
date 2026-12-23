@@ -228,15 +228,30 @@ class PlaywrightDriver(BrowserDriver):
         return download.suggested_filename, Path(download.path()).read_bytes()
 
     def select_option_prefix(self, trigger_selector: str, option_text_prefix: str) -> None:
-        self._locator(trigger_selector).first.click()
-        self._scope().get_by_text(option_text_prefix, exact=False).first.click()
-        # Confirmed live (2026-12-24): this Mantine combobox's own dropdown
-        # can stay mounted/open after the option click registers — the
-        # NEXT select's trigger then sits underneath it, and Playwright's
-        # own click (which waits for the target to be unobstructed) times
-        # out after 30s rather than erroring immediately. Escape forces
-        # the dropdown closed before returning control to the caller.
-        self.page.keyboard.press("Escape")
+        try:
+            self._locator(trigger_selector).first.click()
+            self._scope().get_by_text(option_text_prefix, exact=False).first.click()
+            # Confirmed live (2026-12-24): this Mantine combobox's own
+            # dropdown can stay mounted/open after the option click
+            # registers — the NEXT select's trigger then sits underneath
+            # it, and Playwright's own click (which waits for the target
+            # to be unobstructed) times out after 30s rather than
+            # erroring immediately. Escape forces the dropdown closed
+            # before returning control to the caller.
+            self.page.keyboard.press("Escape")
+        except Exception:
+            # TEMPORARY diagnostic (2026-12-24): the above Escape fix did
+            # not resolve a real production failure on this exact
+            # trigger/option pair — capture hard evidence instead of
+            # guessing a second time. Remove once the real cause is
+            # identified and fixed.
+            try:
+                self.page.screenshot(path="/tmp/flowhub_debug_screenshot.png")
+                with open("/tmp/flowhub_debug_dom.html", "w") as f:
+                    f.write(self.page.content())
+            except Exception:
+                pass
+            raise
 
     def get_text(self, selector: str) -> str:
         return self._locator(selector).first.inner_text()
