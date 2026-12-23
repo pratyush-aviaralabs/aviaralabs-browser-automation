@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dealercenter-web",
+      "runtimeExecutable": "backend/venv/bin/uvicorn",
+      "runtimeArgs": ["dealercenter_agent.web.app:app", "--port", "8743", "--app-dir", "backend"],
+      "port": 8743
+    },
+    {
+      "name": "frontend-vite",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev", "--prefix", "frontend"],
+      "port": 5173
+    }
+  ]
+}

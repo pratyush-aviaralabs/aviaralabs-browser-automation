@@ -5,6 +5,7 @@ __pycache__/
 .env.*
 !.env.example
 .auth_state.json*
+client_secret*.json
 *.egg-info/
 .pytest_cache/
 backend/venv/
