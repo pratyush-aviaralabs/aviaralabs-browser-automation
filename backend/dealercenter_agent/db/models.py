@@ -436,6 +436,9 @@ class IntegrationRun(Base):
     failure_reason: Mapped[str | None] = mapped_column(String(2000), nullable=True)
     webhook_delivered: Mapped[bool] = mapped_column(Boolean, default=False)
     webhook_response_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    integration_workflow_id: Mapped[int | None] = mapped_column(
+        ForeignKey("integration_workflows.id"), nullable=True
+    )
 
 
 class IntegrationRunStep(Base):
@@ -454,3 +457,47 @@ class IntegrationRunStep(Base):
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class IntegrationWorkflow(Base):
+    """A named, pre-configured report pull for one integration (e.g.
+    Flowhub's Accounting-Rec report) — its own webhook destination,
+    store, and report type, so two workflows under the same
+    Integration row can deliver to two entirely different
+    destinations."""
+
+    __tablename__ = "integration_workflows"
+    __table_args__ = (UniqueConstraint("integration_id", "workflow_key"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    integration_id: Mapped[int] = mapped_column(ForeignKey("integrations.id"))
+    workflow_key: Mapped[str] = mapped_column(String(64))
+    display_name: Mapped[str] = mapped_column(String(255))
+    report_type: Mapped[str] = mapped_column(String(64))
+    store_name: Mapped[str] = mapped_column(String(255))
+    webhook_url: Mapped[str] = mapped_column(String(2048))
+    encrypted_webhook_secret: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class IntegrationWorkflowSchedule(Base):
+    """One recurring schedule per IntegrationWorkflow — structurally
+    separate from Scheduler/SchedulerOccurrence/SchedulerRun, which are
+    Invoice.status-coupled and don't apply here."""
+
+    __tablename__ = "integration_workflow_schedules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    integration_workflow_id: Mapped[int] = mapped_column(
+        ForeignKey("integration_workflows.id"), unique=True
+    )
+    frequency_unit: Mapped[str] = mapped_column(String(32))
+    time_of_day: Mapped[str] = mapped_column(String(8))
+    day_of_week: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    day_of_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    timezone: Mapped[str] = mapped_column(String(64))
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
