@@ -57,7 +57,6 @@ export default function UserManagementPage() {
   const passwordId = useId();
   const roleId = useId();
   const tenantSelectId = useId();
-  const switchOrgId = useId();
 
   const isSuperadmin = me?.role === 'superadmin';
 
@@ -140,18 +139,6 @@ export default function UserManagementPage() {
     await loadUsers();
   };
 
-  const handleSwitchOrganization = async (value: string) => {
-    const response = await authFetch('/users/me/switch-organization', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tenant_id: value ? Number(value) : null }),
-    });
-    if (response.ok) {
-      setMe(await response.json());
-      await loadUsers();
-    }
-  };
-
   const columns: Column<ManagedUser>[] = [
     { key: 'email', header: 'Email' },
     {
@@ -203,28 +190,11 @@ export default function UserManagementPage() {
       </div>
 
       {isSuperadmin && (
-        <Card className="p-4">
-          <Label htmlFor={switchOrgId}>Acting as organization</Label>
-          <div className="flex items-center gap-3">
-            <Select
-              id={switchOrgId}
-              value={me?.last_used_tenant_id ?? ''}
-              onChange={(event) => handleSwitchOrganization(event.target.value)}
-            >
-              <option value="">All organizations</option>
-              {organizations.map((org) => (
-                <option key={org.id} value={org.id}>
-                  {org.name}
-                </option>
-              ))}
-            </Select>
-            <span className="text-sm" style={{ color: 'hsl(var(--muted-foreground))' }}>
-              {me?.last_used_tenant_name
-                ? `Viewing ${me.last_used_tenant_name} only`
-                : 'Viewing every organization'}
-            </span>
-          </div>
-        </Card>
+        <div className="text-sm" style={{ color: 'hsl(var(--muted-foreground))' }}>
+          {me?.last_used_tenant_name
+            ? `Showing users for ${me.last_used_tenant_name} only — switch organization from the sidebar.`
+            : 'Showing users for every organization — switch organization from the sidebar to narrow this down.'}
+        </div>
       )}
 
       <Card className="p-4">

@@ -44,11 +44,24 @@ interface LayoutProps {
   children: ReactNode;
 }
 
+interface CurrentUserContext {
+  role: 'admin' | 'superadmin';
+  tenantName: string | null;
+  lastUsedTenantId: number | null;
+  lastUsedTenantName: string | null;
+}
+
+interface Organization {
+  id: number;
+  name: string;
+}
+
 export default function Layout({ children }: LayoutProps) {
   const location = useLocation();
   const { logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const [orgName, setOrgName] = useState('');
+  const [me, setMe] = useState<CurrentUserContext | null>(null);
+  const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // Desktop-only collapse (icon-only sidebar) — new, no equivalent in the
   // original static pages. Persisted like the theme preference so it
@@ -59,18 +72,53 @@ export default function Layout({ children }: LayoutProps) {
 
   const logoSrc = theme === 'dark' ? RELAY_LOGO_DARK : RELAY_LOGO_LIGHT;
 
-  // Mirrors theme.js's initOrgContext: fetch the logged-in user's org name
-  // for display under the "Relay" wordmark. Never blocks the page.
-  useEffect(() => {
+  // Mirrors theme.js's initOrgContext: fetch the logged-in user's org
+  // context for display under the "Relay" wordmark. Never blocks the page.
+  // An admin's own organization is fixed (tenantName); a superadmin has no
+  // organization of their own, so they see which one they're currently
+  // "acting as" (lastUsedTenantName) instead, with a switcher to change it.
+  const loadMe = () => {
     authFetch('/users/me')
       .then((resp) => (resp.ok ? resp.json() : null))
       .then((data) => {
-        if (data && data.tenant_name) {
-          setOrgName(data.tenant_name);
-        }
+        if (!data) return;
+        setMe({
+          role: data.role,
+          tenantName: data.tenant_name ?? null,
+          lastUsedTenantId: data.last_used_tenant_id ?? null,
+          lastUsedTenantName: data.last_used_tenant_name ?? null,
+        });
       })
       .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadMe();
   }, []);
+
+  useEffect(() => {
+    if (me?.role !== 'superadmin') return;
+    authFetch('/organizations')
+      .then((resp) => (resp.ok ? resp.json() : null))
+      .then((data) => {
+        if (data) setOrganizations(data);
+      })
+      .catch(() => {});
+  }, [me?.role]);
+
+  const handleSwitchOrganization = (tenantId: string) => {
+    authFetch('/users/me/switch-organization', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tenant_id: tenantId ? Number(tenantId) : null }),
+    }).then((resp) => {
+      // A full reload, not just re-fetching this component's own state —
+      // whatever page is currently open (Users, and anything later built
+      // on top of "acting as" context) needs to re-fetch its own data
+      // under the new organization too, not just update the sidebar.
+      if (resp.ok) window.location.reload();
+    });
+  };
 
   const closeSidebar = () => setSidebarOpen(false);
 
@@ -105,11 +153,9 @@ export default function Layout({ children }: LayoutProps) {
       />
       <aside className={`sc-sidebar${sidebarOpen ? ' open' : ''}${sidebarCollapsed ? ' collapsed' : ''}`}>
         <div className="sc-sidebar-brand-row">
+          {/* Logo is the only branding mark — it's a wordmark image, so a
+          separate "Relay" text label next to it just repeated the name. */}
           <img className="sc-sidebar-logo" src={logoSrc} alt="Aviara Relay" />
-          <div>
-            <span className="sc-sidebar-brand-text">Relay</span>
-            <div className="sc-sidebar-org-name">{orgName}</div>
-          </div>
           <button
             className="sc-icon-btn sc-sidebar-collapse-toggle"
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
@@ -117,6 +163,25 @@ export default function Layout({ children }: LayoutProps) {
           >
             {sidebarCollapsed ? <ChevronRight /> : <ChevronLeft />}
           </button>
+        </div>
+        <div className="sc-sidebar-org-context">
+          {me?.role === 'superadmin' ? (
+            <select
+              className="sc-select sc-sidebar-org-switcher"
+              aria-label="Acting as organization"
+              value={me.lastUsedTenantId ?? ''}
+              onChange={(event) => handleSwitchOrganization(event.target.value)}
+            >
+              <option value="">All organizations</option>
+              {organizations.map((org) => (
+                <option key={org.id} value={org.id}>
+                  {org.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <div className="sc-sidebar-org-name">{me?.tenantName ?? ''}</div>
+          )}
         </div>
         <a href="/app-relay" className="sc-sidebar-link" onClick={closeSidebar}>
           <PlayCircle /> <span className="sc-sidebar-label">Live Run</span>

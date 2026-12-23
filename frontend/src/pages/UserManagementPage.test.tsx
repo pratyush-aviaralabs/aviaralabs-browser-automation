@@ -88,7 +88,7 @@ describe('UserManagementPage', () => {
     expect(adminRow.querySelector('button')).not.toBeDisabled();
   });
 
-  it('shows the role select and organization switcher for a superadmin', async () => {
+  it('shows the role select for a superadmin, and a note that switching happens in the sidebar', async () => {
     vi.stubGlobal(
       'fetch',
       mockFetchSequence({ '/users/me': SUPERADMIN_ME, '/users': USERS, '/organizations': ORGS }),
@@ -96,7 +96,7 @@ describe('UserManagementPage', () => {
     render(<UserManagementPage />);
 
     await waitFor(() => expect(screen.getByLabelText(/^role$/i)).toBeInTheDocument());
-    expect(screen.getByLabelText(/acting as organization/i)).toBeInTheDocument();
+    expect(screen.getByText(/switch organization from the sidebar/i)).toBeInTheDocument();
   });
 
   it('submitting the create form as an admin sends the admin\'s own tenant_id, not a user-chosen one', async () => {
@@ -123,39 +123,17 @@ describe('UserManagementPage', () => {
     expect(body.tenant_id).toBe(7);
   });
 
-  it('switching organization as a superadmin calls the switch endpoint', async () => {
-    const fetchMock = vi.fn((url: string, options?: RequestInit) => {
-      if (url === '/users/me/switch-organization') {
-        return Promise.resolve({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              ...SUPERADMIN_ME,
-              last_used_tenant_id: 7,
-              last_used_tenant_name: 'Acme Dealer',
-            }),
-        });
-      }
-      const path = url.split('?')[0];
-      const responses: Record<string, unknown> = {
-        '/users/me': SUPERADMIN_ME,
+  it('shows which organization is scoped when the superadmin has already switched', async () => {
+    vi.stubGlobal(
+      'fetch',
+      mockFetchSequence({
+        '/users/me': { ...SUPERADMIN_ME, last_used_tenant_id: 7, last_used_tenant_name: 'Acme Dealer' },
         '/users': USERS,
         '/organizations': ORGS,
-      };
-      const body = responses[path];
-      if (body === undefined) return Promise.resolve({ ok: false, status: 404 });
-      return Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    const user = userEvent.setup();
+      }),
+    );
     render(<UserManagementPage />);
 
-    const select = await screen.findByLabelText(/acting as organization/i);
-    await user.selectOptions(select, '7');
-
-    const switchCall = fetchMock.mock.calls.find(([url]) => url === '/users/me/switch-organization');
-    expect(switchCall).toBeDefined();
-    const body = JSON.parse((switchCall![1] as RequestInit).body as string);
-    expect(body.tenant_id).toBe(7);
+    expect(await screen.findByText(/showing users for acme dealer only/i)).toBeInTheDocument();
   });
 });

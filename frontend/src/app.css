@@ -5,6 +5,42 @@ here instead of in theme.css. Scoped to the same desktop breakpoint
 theme.css's own mobile-overlay behavior switches at (max-width: 768px) —
 mobile always gets the full-width overlay sidebar, never a collapsed one. */
 
+/* Modern dropdown, applied once to the shared .sc-select class so every
+select in the app (filters, forms, the sidebar's org switcher) looks and
+behaves the same: no native browser chrome, a custom chevron, a visible
+hover/focus state matching the app's existing input/button language.
+Overrides theme.css's plainer .sc-select (loaded first, same specificity —
+last one wins), rather than editing theme.css itself. */
+.sc-select {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-color: hsl(var(--card));
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.55rem center;
+  background-size: 0.875rem;
+  padding-right: 1.875rem;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.sc-select:hover {
+  border-color: hsl(var(--primary) / 50%);
+}
+
+.sc-select:focus {
+  border-color: hsl(var(--ring));
+}
+
+/* Chromium/WebKit respect color/background on <option> for the popup
+list itself — Firefox does not, and falls back to its own native list,
+which is an acceptable, non-broken degradation. */
+.sc-select option {
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+}
+
 @media (min-width: 769px) {
   .sc-sidebar {
     position: relative;
@@ -18,8 +54,7 @@ mobile always gets the full-width overlay sidebar, never a collapsed one. */
   /* Labels fade + shrink out rather than snapping away with display:none,
   so the collapse reads as one continuous motion instead of two. */
   .sc-sidebar-label,
-  .sc-sidebar-brand-text,
-  .sc-sidebar-org-name {
+  .sc-sidebar-org-context {
     display: inline-block;
     max-width: 10rem;
     opacity: 1;
@@ -29,8 +64,7 @@ mobile always gets the full-width overlay sidebar, never a collapsed one. */
   }
 
   .sc-sidebar.collapsed .sc-sidebar-label,
-  .sc-sidebar.collapsed .sc-sidebar-brand-text,
-  .sc-sidebar.collapsed .sc-sidebar-org-name {
+  .sc-sidebar.collapsed .sc-sidebar-org-context {
     max-width: 0;
     opacity: 0;
   }
@@ -73,4 +107,19 @@ mobile always gets the full-width overlay sidebar, never a collapsed one. */
     width: 0.8125rem;
     height: 0.8125rem;
   }
+}
+
+/* Org context row — a plain admin's fixed org name, or a superadmin's
+"acting as" switcher, in the space the old "Relay" wordmark text used to
+take (now logo-only branding). */
+.sc-sidebar-org-context {
+  padding: 0 0.5rem 0.75rem 0.5rem;
+}
+
+.sc-sidebar-org-switcher.sc-select {
+  width: 100%;
+  font-size: 0.75rem;
+  padding: 0.35rem 1.75rem 0.35rem 0.5rem;
+  background-position: right 0.4rem center;
+  background-size: 0.75rem;
 }
