@@ -5,6 +5,7 @@ self-serve per org, no org-picker, no cross-tenant access path."""
 
 import threading
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -14,10 +15,11 @@ from ..auth.backend import require_admin_or_above
 from ..auth.tenancy import effective_tenant_id
 from ..config import DBConfig
 from ..db.engine import get_session_factory
-from ..db.models import Integration, IntegrationCredential, IntegrationRun, IntegrationWorkflow, OutboundWebhook, User
+from ..db.models import Integration, IntegrationCredential, IntegrationRun, IntegrationWorkflow, IntegrationWorkflowSchedule, OutboundWebhook, User
 from ..integrations.jobs import process_integration_run
 from ..integrations.live_runner import run_flowhub_pipeline
 from ..queue.connection import get_flowhub_run_queue
+from ..scheduler.cron import next_fire_time
 from ..utils.crypto import decrypt_secret, encrypt_secret
 from .run_state import RUNS, RunState, _broadcast, active_session_running, claim_active_run
 
@@ -59,6 +61,22 @@ class FlowhubLiveRunResponse(BaseModel):
 
 
 WORKFLOW_KEY_BY_REPORT_TYPE = {"REC": "accounting_rec", "MED": "accounting_med"}
+WORKFLOW_KEYS = {"accounting_rec": "REC", "accounting_med": "MED"}
+WORKFLOW_DISPLAY_NAMES = {"accounting_rec": "Accounting (Rec)", "accounting_med": "Accounting (Med)"}
+
+
+class FlowhubWorkflowUpsertRequest(BaseModel):
+    store_name: str
+    webhook_url: str
+    signing_secret: str | None = None
+
+
+class FlowhubWorkflowScheduleUpsertRequest(BaseModel):
+    frequency_unit: str
+    time_of_day: str
+    day_of_week: int | None = None
+    day_of_month: int | None = None
+    timezone: str = "UTC"
 
 
 def _require_effective_tenant_id(actor: User) -> int:
@@ -243,3 +261,84 @@ def flowhub_live_run(body: FlowhubLiveRunRequest, actor: User = Depends(require_
     )
     thread.start()
     return FlowhubLiveRunResponse(run_id=ws_run_id)
+
+
+@router.get("/integrations/flowhub/workflows")
+def flowhub_list_workflows(actor: User = Depends(require_admin_or_above)):
+    tenant_id = _require_effective_tenant_id(actor)
+    with _SESSION_FACTORY() as session:
+        integration = session.scalars(
+            select(Integration).where(Integration.tenant_id == tenant_id, Integration.integration_type == INTEGRATION_TYPE)
+        ).first()
+        if integration is None:
+            return []
+        workflows = session.scalars(select(IntegrationWorkflow).where(IntegrationWorkflow.integration_id == integration.id)).all()
+        return [
+            {"workflow_key": w.workflow_key, "display_name": w.display_name, "report_type": w.report_type, "store_name": w.store_name, "webhook_url": w.webhook_url, "is_active": w.is_active}
+            for w in workflows
+        ]
+
+
+@router.put("/integrations/flowhub/workflows/{workflow_key}")
+def flowhub_upsert_workflow(workflow_key: str, body: FlowhubWorkflowUpsertRequest, actor: User = Depends(require_admin_or_above)):
+    if workflow_key not in WORKFLOW_KEYS:
+        raise HTTPException(422, f"workflow_key must be one of {sorted(WORKFLOW_KEYS)}")
+    tenant_id = _require_effective_tenant_id(actor)
+    with _SESSION_FACTORY() as session:
+        integration = _get_or_create_integration(session, tenant_id)
+        workflow = session.scalars(
+            select(IntegrationWorkflow).where(IntegrationWorkflow.integration_id == integration.id, IntegrationWorkflow.workflow_key == workflow_key)
+        ).first()
+        encrypted_secret = encrypt_secret(body.signing_secret) if body.signing_secret else None
+        if workflow is None:
+            workflow = IntegrationWorkflow(
+                integration_id=integration.id, workflow_key=workflow_key, display_name=WORKFLOW_DISPLAY_NAMES[workflow_key],
+                report_type=WORKFLOW_KEYS[workflow_key], store_name=body.store_name, webhook_url=body.webhook_url,
+                encrypted_webhook_secret=encrypted_secret, is_active=True,
+            )
+            session.add(workflow)
+        else:
+            workflow.store_name = body.store_name
+            workflow.webhook_url = body.webhook_url
+            if body.signing_secret:
+                workflow.encrypted_webhook_secret = encrypted_secret
+        session.commit()
+    return {"workflow_key": workflow_key}
+
+
+@router.put("/integrations/flowhub/workflows/{workflow_key}/schedule")
+def flowhub_upsert_workflow_schedule(workflow_key: str, body: FlowhubWorkflowScheduleUpsertRequest, actor: User = Depends(require_admin_or_above)):
+    if workflow_key not in WORKFLOW_KEYS:
+        raise HTTPException(422, f"workflow_key must be one of {sorted(WORKFLOW_KEYS)}")
+    tenant_id = _require_effective_tenant_id(actor)
+    with _SESSION_FACTORY() as session:
+        integration = session.scalars(
+            select(Integration).where(Integration.tenant_id == tenant_id, Integration.integration_type == INTEGRATION_TYPE)
+        ).first()
+        workflow = (
+            session.scalars(select(IntegrationWorkflow).where(IntegrationWorkflow.integration_id == integration.id, IntegrationWorkflow.workflow_key == workflow_key)).first()
+            if integration
+            else None
+        )
+        if workflow is None:
+            raise HTTPException(404, "Configure this workflow's webhook before setting a schedule")
+
+        schedule = session.scalars(select(IntegrationWorkflowSchedule).where(IntegrationWorkflowSchedule.integration_workflow_id == workflow.id)).first()
+        now = datetime.utcnow()
+        next_run_at = next_fire_time(body.frequency_unit, body.time_of_day, body.day_of_week, body.day_of_month, after=now, tz_name=body.timezone)
+        if schedule is None:
+            schedule = IntegrationWorkflowSchedule(
+                integration_workflow_id=workflow.id, frequency_unit=body.frequency_unit, time_of_day=body.time_of_day,
+                day_of_week=body.day_of_week, day_of_month=body.day_of_month, timezone=body.timezone,
+                next_run_at=next_run_at, is_active=True,
+            )
+            session.add(schedule)
+        else:
+            schedule.frequency_unit = body.frequency_unit
+            schedule.time_of_day = body.time_of_day
+            schedule.day_of_week = body.day_of_week
+            schedule.day_of_month = body.day_of_month
+            schedule.timezone = body.timezone
+            schedule.next_run_at = next_run_at
+        session.commit()
+        return {"next_run_at": next_run_at.isoformat()}

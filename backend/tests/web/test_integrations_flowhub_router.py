@@ -219,3 +219,48 @@ def test_live_run_requires_configured_credentials(app, client, db_session):
 class _NoopThread:
     def start(self):
         pass
+
+
+def test_workflow_upsert_creates_then_updates(app, client, db_session):
+    tenant = _make_tenant(db_session)
+    admin = _make_admin(db_session, tenant_id=tenant.id)
+    _acting_as(app, admin)
+
+    create = client.put(
+        "/integrations/flowhub/workflows/accounting_rec",
+        json={"store_name": "Strawberry Fields - DTC", "webhook_url": "https://hook.example.com/a"},
+    )
+    assert create.status_code == 200
+
+    listed = client.get("/integrations/flowhub/workflows").json()
+    assert listed[0]["workflow_key"] == "accounting_rec"
+    assert listed[0]["report_type"] == "REC"
+
+    update = client.put(
+        "/integrations/flowhub/workflows/accounting_rec",
+        json={"store_name": "Strawberry Fields - DTC", "webhook_url": "https://hook.example.com/b", "signing_secret": "s3cret"},
+    )
+    assert update.status_code == 200
+    listed2 = client.get("/integrations/flowhub/workflows").json()
+    assert listed2[0]["webhook_url"] == "https://hook.example.com/b"
+
+
+def test_workflow_upsert_rejects_unknown_workflow_key(app, client, db_session):
+    admin = _make_admin(db_session, tenant_id=_make_tenant(db_session).id)
+    _acting_as(app, admin)
+    response = client.put("/integrations/flowhub/workflows/not_a_real_key", json={"store_name": "X", "webhook_url": "https://hook.example.com/a"})
+    assert response.status_code == 422
+
+
+def test_schedule_upsert_sets_next_run_at(app, client, db_session):
+    tenant = _make_tenant(db_session)
+    admin = _make_admin(db_session, tenant_id=tenant.id)
+    _acting_as(app, admin)
+    client.put("/integrations/flowhub/workflows/accounting_med", json={"store_name": "X", "webhook_url": "https://hook.example.com/a"})
+
+    response = client.put(
+        "/integrations/flowhub/workflows/accounting_med/schedule",
+        json={"frequency_unit": "DAY", "time_of_day": "06:00", "timezone": "America/Denver"},
+    )
+    assert response.status_code == 200
+    assert response.json()["next_run_at"] is not None
