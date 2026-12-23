@@ -5,6 +5,7 @@ import Layout from './components/Layout';
 import RequireAuth from './components/RequireAuth';
 import LoginPage from './pages/LoginPage';
 import InvoicesPage from './pages/InvoicesPage';
+import WorkflowsPage from './pages/WorkflowsPage';
 import WorkflowRunsPage from './pages/WorkflowRunsPage';
 import SchedulersPage from './pages/SchedulersPage';
 import IntegrationsPage from './pages/IntegrationsPage';
@@ -24,6 +25,16 @@ function App() {
                 <RequireAuth>
                   <Layout>
                     <InvoicesPage />
+                  </Layout>
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/app-relay/workflows"
+              element={
+                <RequireAuth>
+                  <Layout>
+                    <WorkflowsPage />
                   </Layout>
                 </RequireAuth>
               }
@@ -89,6 +100,7 @@ function App() {
             silently fixes up the URL to the clean path instead. */}
             <Route path="/login.html" element={<Navigate to="/login" replace />} />
             <Route path="/app-relay/invoices.html" element={<Navigate to="/app-relay/invoices" replace />} />
+            <Route path="/app-relay/workflows.html" element={<Navigate to="/app-relay/workflows" replace />} />
             <Route path="/app-relay/workflow-runs.html" element={<Navigate to="/app-relay/workflow-runs" replace />} />
             <Route path="/app-relay/schedulers.html" element={<Navigate to="/app-relay/schedulers" replace />} />
             <Route path="/app-relay/integrations.html" element={<Navigate to="/app-relay/integrations" replace />} />
