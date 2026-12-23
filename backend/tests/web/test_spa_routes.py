@@ -119,7 +119,7 @@ def test_frontend_dist_assets_directory_exists_in_this_checkout():
 @pytest.mark.parametrize("path,content_type", [
     ("/gmail-logo.svg", "image/svg+xml"),
     ("/dealercenter-logo.png", "image/png"),
-    ("/flowhub-logo.ico", "image/x-icon"),
+    ("/flowhub-logo.svg", "image/svg+xml"),
 ])
 def test_integration_logos_are_served(path, content_type):
     resp = client.get(path)

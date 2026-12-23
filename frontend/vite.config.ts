@@ -43,7 +43,7 @@ export default defineConfig({
       '^/aviara-relay-light-logo\\.avif$': BACKEND_ORIGIN,
       '^/gmail-logo\\.svg$': BACKEND_ORIGIN,
       '^/dealercenter-logo\\.png$': BACKEND_ORIGIN,
-      '^/flowhub-logo\\.ico$': BACKEND_ORIGIN,
+      '^/flowhub-logo\\.svg$': BACKEND_ORIGIN,
     },
   },
   test: {

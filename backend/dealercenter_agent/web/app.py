@@ -151,9 +151,9 @@ async def dealercenter_logo():
     return _no_cache_file(STATIC_DIR / "dealercenter-logo.png", "image/png")
 
 
-@app.get("/flowhub-logo.ico")
+@app.get("/flowhub-logo.svg")
 async def flowhub_logo():
-    return _no_cache_file(STATIC_DIR / "flowhub-logo.ico", "image/x-icon")
+    return _no_cache_file(STATIC_DIR / "flowhub-logo.svg", "image/svg+xml")
 
 
 def _invoice_to_dict(invoice: Invoice) -> dict:

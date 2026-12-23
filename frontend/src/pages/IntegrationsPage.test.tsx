@@ -370,6 +370,6 @@ describe('IntegrationsPage', () => {
 
     expect(await screen.findByAltText('Gmail logo')).toHaveAttribute('src', '/gmail-logo.svg');
     expect(screen.getByAltText('DealerCenter logo')).toHaveAttribute('src', '/dealercenter-logo.png');
-    expect(screen.getByAltText('Flowhub logo')).toHaveAttribute('src', '/flowhub-logo.ico');
+    expect(screen.getByAltText('Flowhub logo')).toHaveAttribute('src', '/flowhub-logo.svg');
   });
 });

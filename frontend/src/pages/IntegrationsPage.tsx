@@ -509,7 +509,7 @@ function IntegrationsContent() {
           connect their own org's Flowhub login and outbound webhook,
           independent of the superadmin-only sections above. */}
           <IntegrationTile
-            icon={<img src="/flowhub-logo.ico" alt="Flowhub logo" width={20} height={20} />}
+            icon={<img src="/flowhub-logo.svg" alt="Flowhub logo" width={20} height={20} />}
             name="Flowhub"
             connected={Boolean(flowhubStatus?.configured)}
             statusLine={flowhubStatus?.configured ? `Connected as ${flowhubStatus.username}` : 'Not connected'}
