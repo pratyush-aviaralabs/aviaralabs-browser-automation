@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
+from dealercenter_agent.integrations.workflow_schedule_tick import run_due_integration_workflow_schedules  # noqa: E402
 from dealercenter_agent.scheduler.tick import run_due_schedulers  # noqa: E402
 
 TICK_INTERVAL_SECONDS = 60
@@ -22,4 +23,7 @@ if __name__ == "__main__":
         fired = run_due_schedulers()
         if fired:
             print(f"fired schedulers: {fired}")
+        fired_workflow_schedules = run_due_integration_workflow_schedules()
+        if fired_workflow_schedules:
+            print(f"fired integration workflow schedules: {fired_workflow_schedules}")
         time.sleep(TICK_INTERVAL_SECONDS)
