@@ -13,6 +13,7 @@ import {
   PlayCircle,
   Plug,
   Sun,
+  Users,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
@@ -36,6 +37,7 @@ const NAV_LINKS: NavLinkDef[] = [
   { to: '/app-relay/schedulers', label: 'Schedulers', icon: CalendarClock },
   { to: '/app-relay/integrations', label: 'Integrations', icon: Plug },
   { to: '/app-relay/organizations', label: 'Organizations', icon: Building2 },
+  { to: '/app-relay/users', label: 'User Management', icon: Users },
 ];
 
 interface LayoutProps {

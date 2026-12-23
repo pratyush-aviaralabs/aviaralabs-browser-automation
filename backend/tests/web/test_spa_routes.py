@@ -22,6 +22,7 @@ requires_frontend_dist = pytest.mark.skipif(
     "/app-relay/schedulers",
     "/app-relay/integrations",
     "/app-relay/organizations",
+    "/app-relay/users",
     # .html aliases — kept so Live Run's own untouched hardcoded links
     # (index.html's sidebar, auth.js's redirect, gmail_integration.py's
     # OAuth callback target) keep working unchanged.

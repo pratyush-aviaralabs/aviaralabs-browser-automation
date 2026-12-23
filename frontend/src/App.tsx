@@ -9,6 +9,7 @@ import WorkflowRunsPage from './pages/WorkflowRunsPage';
 import SchedulersPage from './pages/SchedulersPage';
 import IntegrationsPage from './pages/IntegrationsPage';
 import OrganizationsPage from './pages/OrganizationsPage';
+import UserManagementPage from './pages/UserManagementPage';
 
 function App() {
   return (
@@ -16,9 +17,9 @@ function App() {
       <ThemeProvider>
         <BrowserRouter>
           <Routes>
-            <Route path="/login.html" element={<LoginPage />} />
+            <Route path="/login" element={<LoginPage />} />
             <Route
-              path="/app-relay/invoices.html"
+              path="/app-relay/invoices"
               element={
                 <RequireAuth>
                   <Layout>
@@ -28,7 +29,7 @@ function App() {
               }
             />
             <Route
-              path="/app-relay/workflow-runs.html"
+              path="/app-relay/workflow-runs"
               element={
                 <RequireAuth>
                   <Layout>
@@ -38,7 +39,7 @@ function App() {
               }
             />
             <Route
-              path="/app-relay/schedulers.html"
+              path="/app-relay/schedulers"
               element={
                 <RequireAuth>
                   <Layout>
@@ -48,7 +49,7 @@ function App() {
               }
             />
             <Route
-              path="/app-relay/integrations.html"
+              path="/app-relay/integrations"
               element={
                 <RequireAuth>
                   <Layout>
@@ -58,11 +59,21 @@ function App() {
               }
             />
             <Route
-              path="/app-relay/organizations.html"
+              path="/app-relay/organizations"
               element={
                 <RequireAuth>
                   <Layout>
                     <OrganizationsPage />
+                  </Layout>
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/app-relay/users"
+              element={
+                <RequireAuth>
+                  <Layout>
+                    <UserManagementPage />
                   </Layout>
                 </RequireAuth>
               }

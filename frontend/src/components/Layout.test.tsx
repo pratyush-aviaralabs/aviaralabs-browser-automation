@@ -31,7 +31,7 @@ function renderLayout(initialPath: string) {
 }
 
 describe('Layout', () => {
-  it('renders all 6 nav links, with the one matching the current route marked active', () => {
+  it('renders all 7 nav links, with the one matching the current route marked active', () => {
     renderLayout('/app-relay/invoices');
 
     const invoicesLink = screen.getByRole('link', { name: /invoices/i });
@@ -40,11 +40,12 @@ describe('Layout', () => {
     const schedulersLink = screen.getByRole('link', { name: /schedulers/i });
     expect(schedulersLink.className).not.toContain('active');
 
-    // All 6 nav links present (Live Run + 5 React Router links).
+    // All 7 nav links present (Live Run + 6 React Router links).
     expect(screen.getByRole('link', { name: /live run/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /workflow runs/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /integrations/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /organizations/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /user management/i })).toBeInTheDocument();
   });
 
   it('logout link calls useAuth().logout()', async () => {

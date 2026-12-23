@@ -460,6 +460,13 @@ async def organizations_page():
     return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
 
 
+@app.get("/app-relay/users")
+async def users_page():
+    # Brand new page — no .html alias needed, nothing outside this SPA
+    # ever hardcoded a path to it.
+    return _no_cache_file(FRONTEND_DIST_DIR / "index.html", "text/html")
+
+
 # Same allow-list reasoning as _INVOICE_SORT_COLUMNS.
 _WORKFLOW_RUN_SORT_COLUMNS = {
     "started_at": WorkflowRun.started_at,
