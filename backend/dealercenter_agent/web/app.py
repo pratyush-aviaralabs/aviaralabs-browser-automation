@@ -141,6 +141,21 @@ async def relay_logo_light():
     return _no_cache_file(STATIC_DIR / "aviara-relay-light-logo.avif", "image/avif")
 
 
+@app.get("/gmail-logo.svg")
+async def gmail_logo():
+    return _no_cache_file(STATIC_DIR / "gmail-logo.svg", "image/svg+xml")
+
+
+@app.get("/dealercenter-logo.png")
+async def dealercenter_logo():
+    return _no_cache_file(STATIC_DIR / "dealercenter-logo.png", "image/png")
+
+
+@app.get("/flowhub-logo.ico")
+async def flowhub_logo():
+    return _no_cache_file(STATIC_DIR / "flowhub-logo.ico", "image/x-icon")
+
+
 def _invoice_to_dict(invoice: Invoice) -> dict:
     return {
         "id": invoice.id,

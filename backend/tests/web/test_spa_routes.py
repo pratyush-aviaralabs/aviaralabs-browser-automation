@@ -112,3 +112,14 @@ def test_frontend_dist_assets_directory_exists_in_this_checkout():
     # actually present here, so the parametrized SPA-route tests above
     # are exercising the real built assets rather than silently 404ing.
     assert (FRONTEND_DIST_DIR / "assets").is_dir()
+
+
+@pytest.mark.parametrize("path,content_type", [
+    ("/gmail-logo.svg", "image/svg+xml"),
+    ("/dealercenter-logo.png", "image/png"),
+    ("/flowhub-logo.ico", "image/x-icon"),
+])
+def test_integration_logos_are_served(path, content_type):
+    resp = client.get(path)
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith(content_type)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { Ban, Car, CheckCircle2, Mail, Plug, Sparkles, Wand2, Webhook } from 'lucide-react';
+import { Ban, CheckCircle2, Plug, Sparkles, Webhook } from 'lucide-react';
 import { authFetch } from '../lib/api';
 import DataTable, { type Column } from '../components/ui/DataTable';
 import Badge from '../components/ui/Badge';
@@ -385,7 +385,7 @@ function IntegrationsContent() {
           {isSuperadmin && (
           <>
           <IntegrationTile
-            icon={<Mail size={20} style={{ color: '#EA4335' }} />}
+            icon={<img src="/gmail-logo.svg" alt="Gmail logo" width={20} height={20} />}
             name="Gmail"
             connected={Boolean(gmailStatus?.connected)}
             statusLine={
@@ -452,7 +452,7 @@ function IntegrationsContent() {
           </IntegrationTile>
 
           <IntegrationTile
-            icon={<Car size={20} style={{ color: 'hsl(var(--info))' }} />}
+            icon={<img src="/dealercenter-logo.png" alt="DealerCenter logo" width={20} height={20} />}
             name="DealerCenter"
             connected={Boolean(dcStatus?.configured)}
             statusLine={
@@ -509,7 +509,7 @@ function IntegrationsContent() {
           connect their own org's Flowhub login and outbound webhook,
           independent of the superadmin-only sections above. */}
           <IntegrationTile
-            icon={<Wand2 size={20} style={{ color: 'hsl(var(--muted-foreground))' }} />}
+            icon={<img src="/flowhub-logo.ico" alt="Flowhub logo" width={20} height={20} />}
             name="Flowhub"
             connected={Boolean(flowhubStatus?.configured)}
             statusLine={flowhubStatus?.configured ? `Connected as ${flowhubStatus.username}` : 'Not connected'}

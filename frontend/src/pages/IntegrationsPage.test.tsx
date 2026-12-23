@@ -363,4 +363,13 @@ describe('IntegrationsPage', () => {
     expect(screen.getByLabelText('Flowhub Username')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /run now/i })).toBeInTheDocument();
   });
+
+  it('shows real logo images for all three integration tiles, not lucide icons', async () => {
+    vi.stubGlobal('fetch', makeFetchMock());
+    render(<IntegrationsPage />);
+
+    expect(await screen.findByAltText('Gmail logo')).toHaveAttribute('src', '/gmail-logo.svg');
+    expect(screen.getByAltText('DealerCenter logo')).toHaveAttribute('src', '/dealercenter-logo.png');
+    expect(screen.getByAltText('Flowhub logo')).toHaveAttribute('src', '/flowhub-logo.ico');
+  });
 });
