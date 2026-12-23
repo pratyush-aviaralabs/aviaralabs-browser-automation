@@ -15,8 +15,11 @@ class FlowhubCategorySalesDownloadTool(Tool):
 
     name = "FlowhubCategorySalesDownloadTool"
 
-    STORE_SELECT_SELECTOR = f"xpath={_CARD_XPATH}//input[@data-testid='single-select'][1]"
-    TYPE_SELECT_SELECTOR = f"xpath={_CARD_XPATH}//input[@data-testid='single-select'][2]"
+    # See FlowhubAccountingReportTool's identical comment — the index
+    # predicate must apply to a parenthesized node-set, not the bare
+    # step, or it silently matches zero elements for index 2+.
+    STORE_SELECT_SELECTOR = f"xpath=({_CARD_XPATH}//input[@data-testid='single-select'])[1]"
+    TYPE_SELECT_SELECTOR = f"xpath=({_CARD_XPATH}//input[@data-testid='single-select'])[2]"
     START_DATE_SELECTOR = f"xpath={_CARD_XPATH}//input[@name='start_date']"
     END_DATE_SELECTOR = f"xpath={_CARD_XPATH}//input[@name='end_date']"
     DOWNLOAD_BUTTON_SELECTOR = f"xpath={_CARD_XPATH}//button[normalize-space()='Download']"

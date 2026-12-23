@@ -24,8 +24,16 @@ class FlowhubAccountingReportTool(Tool):
 
     name = "FlowhubAccountingReportTool"
 
-    STORE_SELECT_SELECTOR = f"xpath={_CARD_XPATH}//input[@data-testid='single-select'][1]"
-    TYPE_SELECT_SELECTOR = f"xpath={_CARD_XPATH}//input[@data-testid='single-select'][2]"
+    # Confirmed live (2026-12-24): the index predicate MUST be on a
+    # parenthesized node-set, not appended directly to the step — XPath
+    # evaluates "//input[@x][2]" as "the 2nd input[@x] sibling among its
+    # OWN parent's children" (almost never true here, since each select
+    # is alone in its own wrapper div), not "the 2nd input[@x] overall".
+    # The un-parenthesized form silently matched zero elements for index
+    # 2+, which surfaced as a 30s Locator.click timeout, not an error at
+    # write time.
+    STORE_SELECT_SELECTOR = f"xpath=({_CARD_XPATH}//input[@data-testid='single-select'])[1]"
+    TYPE_SELECT_SELECTOR = f"xpath=({_CARD_XPATH}//input[@data-testid='single-select'])[2]"
     START_DATE_SELECTOR = f"xpath={_CARD_XPATH}//input[@name='start_date']"
     END_DATE_SELECTOR = f"xpath={_CARD_XPATH}//input[@name='end_date']"
     VIEW_BUTTON_SELECTOR = f"xpath={_CARD_XPATH}//button[normalize-space()='View']"
