@@ -47,10 +47,11 @@ def test_live_run_route_is_unchanged():
     assert 'id="root"' not in resp.text  # still the old static index.html, untouched
 
 
-def test_root_redirects_to_app_relay():
-    resp = client.get("/", follow_redirects=False)
-    assert resp.status_code == 307
-    assert resp.headers["location"] == "/app-relay"
+def test_root_serves_the_marketing_landing_page():
+    resp = client.get("/")
+    assert resp.status_code == 200
+    assert 'id="root"' not in resp.text  # the marketing page, not the SPA or a redirect
+    assert 'href="/app-relay"' in resp.text  # its CTAs link into the app
 
 
 @requires_frontend_dist

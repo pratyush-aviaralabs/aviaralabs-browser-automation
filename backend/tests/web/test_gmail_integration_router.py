@@ -261,7 +261,7 @@ def test_callback_exchanges_code_and_stores_connection(client, db_session, super
     monkeypatch.setattr(httpx, "get", lambda url, headers=None, **k: _FakeResponse({"emailAddress": "software@aviaralabs.com"}))
     resp = client.get(f"/integrations/gmail/callback?code=abc&state={superadmin_token}", follow_redirects=False)
     assert resp.status_code == 307
-    assert resp.headers["location"] == "/app-relay/integrations.html"
+    assert resp.headers["location"] == "/app-relay/integrations"
     assert db_session.query(GmailMfaConnection).count() == 1
     assert db_session.query(GmailMfaConnection).first().connected_email == "software@aviaralabs.com"
 

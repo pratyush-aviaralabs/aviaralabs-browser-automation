@@ -1,11 +1,11 @@
-// Shared across every app page (and login.html): light/dark theme
+// Shared across every app page (and login): light/dark theme
 // toggle persisted in localStorage (light is the default — nothing
 // stored means light), logo swapping between the two Aviara Relay
 // logo variants, and the small-screen sidebar overlay. Loaded as a
 // plain <script> right after theme.css, not deferred — the IIFE below
 // runs before first paint so there's no flash of the wrong theme.
 // Every other piece here is a safe no-op on a page that doesn't have
-// the matching element (not every page has a sidebar, e.g. login.html).
+// the matching element (not every page has a sidebar, e.g. login).
 
 (function setInitialTheme() {
   const saved = localStorage.getItem("theme");
@@ -84,7 +84,7 @@ function initRevealAnimations() {
 // Which organization the logged-in user is in, shown under the "Relay"
 // wordmark. Needs authFetch (from auth.js, loaded right after this
 // script on every app page) — a safe no-op if the page has neither
-// authFetch nor the target element (e.g. login.html has neither).
+// authFetch nor the target element (e.g. login has neither).
 function initOrgContext() {
   const el = document.getElementById("sidebar-org-name");
   if (!el || typeof authFetch !== "function") return;

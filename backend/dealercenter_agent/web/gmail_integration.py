@@ -143,7 +143,7 @@ def gmail_callback(
         ))
         session.commit()
 
-    return RedirectResponse("/app-relay/integrations.html", status_code=307)
+    return RedirectResponse("/app-relay/integrations", status_code=307)
 
 
 @router.post("/integrations/gmail/disconnect", status_code=204)

@@ -9,7 +9,7 @@
 // way — there's no cookie, the token only ever lives in localStorage).
 // Runs immediately, before requireAuth() in the page's next <script>
 // tag, so a page landed on straight from Google doesn't get bounced to
-// /login.html for "having no token yet".
+// /login for "having no token yet".
 (function captureOAuthToken() {
   const params = new URLSearchParams(window.location.search);
   const token = params.get("token");
@@ -33,7 +33,7 @@ function authFetch(url, options) {
   return fetch(url, { ...options, headers }).then((response) => {
     if (response.status === 401) {
       localStorage.removeItem("auth_token");
-      window.location.href = "/login.html";
+      window.location.href = "/login";
     }
     return response;
   });
@@ -41,7 +41,7 @@ function authFetch(url, options) {
 
 function logout() {
   localStorage.removeItem("auth_token");
-  window.location.href = "/login.html";
+  window.location.href = "/login";
 }
 
 // Page shells (/app-relay, /invoices.html, etc.) are served without any
@@ -54,6 +54,6 @@ function logout() {
 // page (like Live Run) that doesn't necessarily make one on load.
 function requireAuth() {
   if (!localStorage.getItem("auth_token")) {
-    window.location.href = "/login.html";
+    window.location.href = "/login";
   }
 }
