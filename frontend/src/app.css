@@ -5,6 +5,13 @@ here instead of in theme.css. Scoped to the same desktop breakpoint
 theme.css's own mobile-overlay behavior switches at (max-width: 768px) —
 mobile always gets the full-width overlay sidebar, never a collapsed one. */
 
+/* Logo was too small at theme.css's original 1.5rem — bumped app-wide
+(synced with the same value applied directly to Live Run's own
+untouched-markup exception in index.html). */
+.sc-sidebar-logo {
+  height: 2.25rem;
+}
+
 /* Modern dropdown, applied once to the shared .sc-select class so every
 select in the app (filters, forms, the sidebar's org switcher) looks and
 behaves the same: no native browser chrome, a custom chevron, a visible
