@@ -10,6 +10,20 @@ import Card from '../components/ui/Card';
 
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
+interface FlowhubSchedule {
+  frequency_unit: string;
+  time_of_day: string;
+  timezone: string;
+  next_run_at: string | null;
+  is_active: boolean;
+}
+
+interface FlowhubWorkflow {
+  workflow_key: string;
+  display_name: string;
+  schedule: FlowhubSchedule | null;
+}
+
 type FrequencyUnit = 'HOUR' | 'DAY' | 'WEEK' | 'MONTH';
 type TargetStatus = 'READY_FOR_PROCESSING' | 'FAILED' | 'PROCESSED_BUT_NEED_TO_VALIDATE';
 
@@ -82,6 +96,104 @@ function buildOccurrenceRow(): OccurrenceRowState {
 // selected) from leaking into the submit payload once the unit changes.
 // See the plan's Review Focus item for this task.
 export default function SchedulersPage() {
+  const [mode, setMode] = useState<'dealercenter' | 'flowhub'>('dealercenter');
+
+  const [flowhubWorkflows, setFlowhubWorkflows] = useState<FlowhubWorkflow[]>([]);
+  const [flowhubLoading, setFlowhubLoading] = useState(true);
+  const [flowhubDrafts, setFlowhubDrafts] = useState<Record<string, { timeOfDay: string; timezone: string }>>({});
+
+  const loadFlowhubWorkflows = useCallback(async () => {
+    setFlowhubLoading(true);
+    const response = await authFetch('/integrations/flowhub/workflows');
+    if (response.ok) {
+      const data: FlowhubWorkflow[] = await response.json();
+      setFlowhubWorkflows(data);
+      setFlowhubDrafts((prev) => {
+        const next = { ...prev };
+        for (const w of data) {
+          if (!next[w.workflow_key]) {
+            next[w.workflow_key] = { timeOfDay: w.schedule?.time_of_day ?? '', timezone: w.schedule?.timezone ?? '' };
+          }
+        }
+        return next;
+      });
+    }
+    setFlowhubLoading(false);
+  }, []);
+
+  useEffect(() => {
+    if (mode === 'flowhub') loadFlowhubWorkflows();
+  }, [mode, loadFlowhubWorkflows]);
+
+  const handleFlowhubScheduleSave = async (workflowKey: string) => {
+    const draft = flowhubDrafts[workflowKey];
+    await authFetch(`/integrations/flowhub/workflows/${workflowKey}/schedule`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ frequency_unit: 'DAY', time_of_day: draft.timeOfDay, timezone: draft.timezone }),
+    });
+    await loadFlowhubWorkflows();
+  };
+
+  const handleFlowhubPauseToggle = async (workflowKey: string, checked: boolean) => {
+    await authFetch(`/integrations/flowhub/workflows/${workflowKey}/schedule`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_active: checked }),
+    });
+    await loadFlowhubWorkflows();
+  };
+
+  const flowhubColumns: Column<FlowhubWorkflow>[] = [
+    { key: 'display_name', header: 'Workflow', render: (w) => <span className="font-medium">{w.display_name}</span> },
+    {
+      key: 'schedule',
+      header: 'Time of day / Timezone',
+      render: (w) =>
+        w.schedule ? (
+          <div className="flex items-center gap-2">
+            <Input
+              type="time"
+              aria-label="Time of day"
+              value={flowhubDrafts[w.workflow_key]?.timeOfDay ?? ''}
+              onChange={(event) => setFlowhubDrafts((prev) => ({ ...prev, [w.workflow_key]: { ...prev[w.workflow_key], timeOfDay: event.target.value } }))}
+            />
+            <Input
+              type="text"
+              aria-label="Timezone"
+              value={flowhubDrafts[w.workflow_key]?.timezone ?? ''}
+              onChange={(event) => setFlowhubDrafts((prev) => ({ ...prev, [w.workflow_key]: { ...prev[w.workflow_key], timezone: event.target.value } }))}
+            />
+            <Button size="sm" onClick={() => handleFlowhubScheduleSave(w.workflow_key)}>
+              Save
+            </Button>
+          </div>
+        ) : (
+          <span style={{ color: 'hsl(var(--muted-foreground))' }}>Unscheduled</span>
+        ),
+    },
+    {
+      key: 'is_active',
+      header: 'Active',
+      render: (w) =>
+        w.schedule ? (
+          <input
+            type="checkbox"
+            aria-label="Active"
+            checked={w.schedule.is_active}
+            onChange={(event) => handleFlowhubPauseToggle(w.workflow_key, event.target.checked)}
+          />
+        ) : (
+          <span style={{ color: 'hsl(var(--muted-foreground))' }}>—</span>
+        ),
+    },
+    {
+      key: 'next_run_at',
+      header: 'Next run',
+      render: (w) => <span style={{ color: 'hsl(var(--muted-foreground))' }}>{fmtDateTime(w.schedule?.next_run_at)}</span>,
+    },
+  ];
+
   const [name, setName] = useState('');
   const [frequencyUnit, setFrequencyUnit] = useState<FrequencyUnit>('DAY');
   const [targetStatus, setTargetStatus] = useState<TargetStatus>('READY_FOR_PROCESSING');
@@ -287,6 +399,21 @@ export default function SchedulersPage() {
         </div>
       </div>
 
+      <div className="flex items-center gap-2">
+        <Button variant={mode === 'dealercenter' ? 'primary' : 'outline'} size="sm" onClick={() => setMode('dealercenter')}>
+          DealerCenter
+        </Button>
+        <Button variant={mode === 'flowhub' ? 'primary' : 'outline'} size="sm" onClick={() => setMode('flowhub')}>
+          Flowhub
+        </Button>
+      </div>
+
+      {mode === 'flowhub' && (
+        <DataTable columns={flowhubColumns} rows={flowhubWorkflows} getRowKey={(w) => w.workflow_key} loading={flowhubLoading} />
+      )}
+
+      {mode === 'dealercenter' && (
+      <>
       <Card className="p-4">
         <div className="sc-label mb-3">New scheduler</div>
 
@@ -432,6 +559,8 @@ export default function SchedulersPage() {
       </Card>
 
       <DataTable columns={columns} rows={schedulers} getRowKey={(s) => s.id} loading={loading} />
+      </>
+      )}
     </>
   );
 }
