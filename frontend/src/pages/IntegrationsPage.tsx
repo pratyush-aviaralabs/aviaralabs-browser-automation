@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Ban, Car, CheckCircle2, Mail, Plug, Sparkles, Wand2, Webhook } from 'lucide-react';
 import { authFetch } from '../lib/api';
-import RequireSuperadmin from '../components/RequireSuperadmin';
 import DataTable, { type Column } from '../components/ui/DataTable';
 import Badge from '../components/ui/Badge';
 import Button from '../components/ui/Button';
@@ -21,6 +20,12 @@ interface DcCredsStatus {
   configured: boolean;
   username?: string;
   updated_at?: string;
+}
+
+interface FlowhubStatus {
+  configured: boolean;
+  username?: string | null;
+  webhook_configured: boolean;
 }
 
 interface WebhookKey {
@@ -59,6 +64,16 @@ function IntegrationsContent() {
   const usernameId = useId();
   const passwordId = useId();
   const newKeyLabelId = useId();
+  const flowhubUsernameId = useId();
+  const flowhubPasswordId = useId();
+  const flowhubWebhookUrlId = useId();
+  const flowhubWebhookSecretId = useId();
+
+  // Resolved via the same gmail/status 403-check the page used to gate
+  // itself with entirely — now it only hides the superadmin-only
+  // sections (Gmail, DealerCenter, Webhooks), not the whole page, so a
+  // plain admin still reaches this page and sees their own Flowhub tile.
+  const [isSuperadmin, setIsSuperadmin] = useState<boolean | null>(null);
 
   const [gmailStatus, setGmailStatus] = useState<GmailStatus | null>(null);
   const [gmailExpanded, setGmailExpanded] = useState(false);
@@ -73,6 +88,19 @@ function IntegrationsContent() {
   const [dcSaved, setDcSaved] = useState(false);
   const dcSavedTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
 
+  const [flowhubStatus, setFlowhubStatus] = useState<FlowhubStatus | null>(null);
+  const [flowhubExpanded, setFlowhubExpanded] = useState(false);
+  const [flowhubUsername, setFlowhubUsername] = useState('');
+  const [flowhubPassword, setFlowhubPassword] = useState('');
+  const [flowhubSaved, setFlowhubSaved] = useState(false);
+  const flowhubSavedTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
+  const [flowhubWebhookUrl, setFlowhubWebhookUrl] = useState('');
+  const [flowhubWebhookSecret, setFlowhubWebhookSecret] = useState('');
+  const [flowhubWebhookSaved, setFlowhubWebhookSaved] = useState(false);
+  const flowhubWebhookSavedTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
+  const [flowhubRunning, setFlowhubRunning] = useState(false);
+  const [flowhubRunResult, setFlowhubRunResult] = useState<string | null>(null);
+
   const [webhookCopied, setWebhookCopied] = useState(false);
   const webhookCopiedTimeoutRef = useRef<ReturnType<typeof setTimeout>>();
 
@@ -85,6 +113,7 @@ function IntegrationsContent() {
 
   const loadGmailStatus = useCallback(async () => {
     const response = await authFetch('/integrations/gmail/status');
+    setIsSuperadmin(response.status !== 403);
     if (!response.ok) return;
     const data = await response.json();
     setGmailStatus(data);
@@ -104,11 +133,19 @@ function IntegrationsContent() {
     setWebhookKeys(data);
   }, []);
 
+  const loadFlowhubStatus = useCallback(async () => {
+    const response = await authFetch('/integrations/flowhub/status');
+    if (!response.ok) return;
+    const data = await response.json();
+    setFlowhubStatus(data);
+  }, []);
+
   useEffect(() => {
     loadGmailStatus();
     loadDcStatus();
     loadWebhookKeys();
-  }, [loadGmailStatus, loadDcStatus, loadWebhookKeys]);
+    loadFlowhubStatus();
+  }, [loadGmailStatus, loadDcStatus, loadWebhookKeys, loadFlowhubStatus]);
 
   const handleGmailConnect = () => {
     // A plain navigation can't carry a custom Authorization header — the
@@ -195,7 +232,54 @@ function IntegrationsContent() {
     await loadWebhookKeys();
   };
 
-  const connectedCount = (gmailStatus?.connected ? 1 : 0) + (dcStatus?.configured ? 1 : 0);
+  const handleFlowhubCredsSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const response = await authFetch('/integrations/flowhub/credentials', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: flowhubUsername, password: flowhubPassword }),
+    });
+    if (response.ok) {
+      setFlowhubUsername('');
+      setFlowhubPassword('');
+      setFlowhubSaved(true);
+      clearTimeout(flowhubSavedTimeoutRef.current);
+      flowhubSavedTimeoutRef.current = setTimeout(() => setFlowhubSaved(false), 2500);
+      await loadFlowhubStatus();
+    }
+  };
+
+  const handleFlowhubWebhookSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const response = await authFetch('/integrations/flowhub/webhook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url: flowhubWebhookUrl, signing_secret: flowhubWebhookSecret || undefined }),
+    });
+    if (response.ok) {
+      setFlowhubWebhookSaved(true);
+      clearTimeout(flowhubWebhookSavedTimeoutRef.current);
+      flowhubWebhookSavedTimeoutRef.current = setTimeout(() => setFlowhubWebhookSaved(false), 2500);
+      await loadFlowhubStatus();
+    }
+  };
+
+  const handleFlowhubRun = async () => {
+    setFlowhubRunning(true);
+    setFlowhubRunResult(null);
+    const response = await authFetch('/integrations/flowhub/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const data = await response.json().catch(() => ({}));
+    setFlowhubRunning(false);
+    setFlowhubRunResult(response.ok ? `Started run #${data.run_id}.` : `Failed to start run: ${data.detail || response.status}`);
+  };
+
+  const connectedCount =
+    (gmailStatus?.connected ? 1 : 0) + (dcStatus?.configured ? 1 : 0) + (flowhubStatus?.configured ? 1 : 0);
+  const connectableCount = isSuperadmin ? 3 : 1;
 
   const columns: Column<WebhookKey>[] = [
     { key: 'label', header: 'Label' },
@@ -291,12 +375,14 @@ function IntegrationsContent() {
             <span className="sc-label mb-0">Connected Integrations</span>
           </div>
           <span className="text-xs" style={{ color: 'hsl(var(--muted-foreground))' }}>
-            {connectedCount} of 2 connected
+            {connectedCount} of {connectableCount} connected
           </span>
         </div>
         <div className="sc-page-subtitle mb-3">Manage your connected tools and credentials.</div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {isSuperadmin && (
+          <>
           <IntegrationTile
             icon={<Mail size={20} style={{ color: '#EA4335' }} />}
             name="Gmail"
@@ -415,37 +501,109 @@ function IntegrationsContent() {
               </div>
             )}
           </IntegrationTile>
+          </>
+          )}
 
-          {/* Flowhub — a separate, not-yet-built product. Shown as a
-          disabled placeholder, not a fake connected state, so this page
-          never claims something works that doesn't exist yet. */}
-          <div
-            className="p-4 rounded flex items-center justify-between gap-2"
-            style={{ border: '1px dashed hsl(var(--border))', opacity: 0.6 }}
+          {/* Flowhub — a real, self-serve integration: any admin can
+          connect their own org's Flowhub login and outbound webhook,
+          independent of the superadmin-only sections above. */}
+          <IntegrationTile
+            icon={<Wand2 size={20} style={{ color: 'hsl(var(--muted-foreground))' }} />}
+            name="Flowhub"
+            connected={Boolean(flowhubStatus?.configured)}
+            statusLine={flowhubStatus?.configured ? `Connected as ${flowhubStatus.username}` : 'Not connected'}
+            expanded={flowhubExpanded}
+            onToggle={() => setFlowhubExpanded((prev) => !prev)}
           >
-            <div className="flex items-center gap-2">
-              <div
-                className="flex items-center justify-center rounded"
-                style={{ width: '2rem', height: '2rem', background: 'hsl(var(--secondary))' }}
-              >
-                <Wand2 size={20} style={{ color: 'hsl(var(--muted-foreground))' }} />
+            <div className="text-sm mb-3">
+              {flowhubStatus && (flowhubStatus.configured ? `Current username: ${flowhubStatus.username}` : 'No credentials saved yet')}
+            </div>
+            <form className="flex items-end gap-3 flex-wrap" onSubmit={handleFlowhubCredsSubmit}>
+              <div>
+                <Label htmlFor={flowhubUsernameId}>Flowhub Username</Label>
+                <Input
+                  id={flowhubUsernameId}
+                  name="flowhub-username"
+                  type="text"
+                  required
+                  value={flowhubUsername}
+                  onChange={(event) => setFlowhubUsername(event.target.value)}
+                />
               </div>
               <div>
-                <div className="font-medium text-sm">Flowhub</div>
-                <div className="text-xs" style={{ color: 'hsl(var(--muted-foreground))' }}>
-                  Coming soon
-                </div>
+                <Label htmlFor={flowhubPasswordId}>Flowhub Password</Label>
+                <Input
+                  id={flowhubPasswordId}
+                  name="flowhub-password"
+                  type="password"
+                  required
+                  value={flowhubPassword}
+                  onChange={(event) => setFlowhubPassword(event.target.value)}
+                />
               </div>
+              <Button type="submit" size="sm">
+                Save
+              </Button>
+            </form>
+            {flowhubSaved && (
+              <div className="text-xs mt-2" style={{ color: 'hsl(var(--success))' }}>
+                Saved.
+              </div>
+            )}
+
+            <div className="text-xs mt-4 mb-1" style={{ color: 'hsl(var(--muted-foreground))' }}>
+              Outbound webhook — where this integration's run results are sent.
             </div>
-            <Button variant="outline" size="sm" disabled>
-              Connect
-            </Button>
-          </div>
+            <form className="flex items-end gap-3 flex-wrap" onSubmit={handleFlowhubWebhookSubmit}>
+              <div>
+                <Label htmlFor={flowhubWebhookUrlId}>Webhook URL</Label>
+                <Input
+                  id={flowhubWebhookUrlId}
+                  name="flowhub-webhook-url"
+                  type="text"
+                  required
+                  value={flowhubWebhookUrl}
+                  onChange={(event) => setFlowhubWebhookUrl(event.target.value)}
+                />
+              </div>
+              <div>
+                <Label htmlFor={flowhubWebhookSecretId}>Signing secret (optional)</Label>
+                <Input
+                  id={flowhubWebhookSecretId}
+                  name="flowhub-webhook-secret"
+                  type="password"
+                  value={flowhubWebhookSecret}
+                  onChange={(event) => setFlowhubWebhookSecret(event.target.value)}
+                />
+              </div>
+              <Button type="submit" size="sm">
+                Save
+              </Button>
+            </form>
+            {flowhubWebhookSaved && (
+              <div className="text-xs mt-2" style={{ color: 'hsl(var(--success))' }}>
+                Saved.
+              </div>
+            )}
+
+            <div className="mt-4">
+              <Button size="sm" variant="secondary" disabled={!flowhubStatus?.configured || flowhubRunning} onClick={handleFlowhubRun}>
+                {flowhubRunning ? 'Running…' : 'Run now'}
+              </Button>
+              {flowhubRunResult && (
+                <div className="text-xs mt-2" style={{ color: 'hsl(var(--muted-foreground))' }}>
+                  {flowhubRunResult}
+                </div>
+              )}
+            </div>
+          </IntegrationTile>
         </div>
       </Card>
 
       {/* Webhooks — real, inbound model: external senders POST invoices to
       this one URL, authenticated by one of the API keys below. */}
+      {isSuperadmin && (
+      <>
       <Card className="p-4">
         <div className="flex items-center gap-2 mb-1">
           <Webhook size={18} style={{ color: 'hsl(var(--primary))' }} />
@@ -523,6 +681,8 @@ function IntegrationsContent() {
           </li>
         </ul>
       </Card>
+      </>
+      )}
     </>
   );
 }
@@ -575,14 +735,5 @@ function IntegrationTile({ icon, name, connected, statusLine, expanded, onToggle
 }
 
 export default function IntegrationsPage() {
-  const check = useCallback(async () => {
-    const response = await authFetch('/integrations/gmail/status');
-    return response.status !== 403;
-  }, []);
-
-  return (
-    <RequireSuperadmin check={check}>
-      <IntegrationsContent />
-    </RequireSuperadmin>
-  );
+  return <IntegrationsContent />;
 }

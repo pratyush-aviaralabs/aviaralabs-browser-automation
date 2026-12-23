@@ -9,11 +9,13 @@ const GMAIL_STATUS = '/integrations/gmail/status';
 const DC_STATUS = '/integrations/dealercenter-credentials/status';
 const DC_CREDS = '/integrations/dealercenter-credentials';
 const WEBHOOK_KEYS = '/webhook-api-keys';
+const FLOWHUB_STATUS = '/integrations/flowhub/status';
 
 interface MockOptions {
   gmail?: unknown;
   dc?: unknown;
   keys?: unknown[];
+  flowhub?: unknown;
 }
 
 function jsonResponse(status: number, body: unknown) {
@@ -26,12 +28,14 @@ function jsonResponse(status: number, body: unknown) {
 
 // Routes every call this page can make to a sensible default response,
 // overridable per test. Mirrors OrganizationsPage.test.tsx's approach of a
-// single routing fetch mock shared by RequireSuperadmin's check and the
-// page's own data loads.
+// single routing fetch mock shared by the page's own data loads (the
+// isSuperadmin check now reuses the same gmail/status 403 the page's own
+// Gmail load already makes, rather than a separate RequireSuperadmin check).
 function makeFetchMock({
   gmail = { connected: false },
   dc = { configured: false },
   keys = [],
+  flowhub = { configured: false, webhook_configured: false },
 }: MockOptions = {}) {
   return vi.fn((url: string, options?: RequestInit) => {
     const method = options?.method ?? 'GET';
@@ -40,6 +44,7 @@ function makeFetchMock({
     if (url === DC_STATUS && method === 'GET') return jsonResponse(200, dc);
     if (url === WEBHOOK_KEYS && method === 'GET') return jsonResponse(200, keys);
     if (url === DC_CREDS && method === 'POST') return jsonResponse(200, { configured: true });
+    if (url === FLOWHUB_STATUS && method === 'GET') return jsonResponse(200, flowhub);
 
     return jsonResponse(200, {});
   });
@@ -47,8 +52,9 @@ function makeFetchMock({
 
 // Tiles are collapsed by default — each tile's own "Manage" button must be
 // found and clicked before its controls (Connect/Disconnect/the DC form)
-// render at all. "Gmail"/"DealerCenter" each appear exactly once as a tile
-// heading, so finding the heading's enclosing tile and scoping the click
+// render at all. "Gmail"/"DealerCenter"/"Flowhub" each appear exactly once
+// as a tile heading (all three are now real IntegrationTile instances, same
+// DOM depth), so finding the heading's enclosing tile and scoping the click
 // to it is unambiguous even once other elements on the page share the
 // same text (e.g. a webhook key also labeled "DealerCenter").
 async function openTile(name: string) {
@@ -72,14 +78,19 @@ describe('IntegrationsPage', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders the Superadmin fallback for the whole page when the first call 403s', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ status: 403, ok: false });
+  it('a plain admin (not superadmin) sees the Flowhub tile even when the Gmail/DealerCenter section 403s', async () => {
+    const fetchMock = vi.fn((url: string) => {
+      if (url === GMAIL_STATUS) return jsonResponse(403, {});
+      if (url === FLOWHUB_STATUS) return jsonResponse(200, { configured: false, webhook_configured: false });
+      return jsonResponse(200, {});
+    });
     vi.stubGlobal('fetch', fetchMock);
 
     render(<IntegrationsPage />);
 
-    expect(await screen.findByText('Superadmin access required.')).toBeInTheDocument();
+    await screen.findByText('Flowhub');
     expect(screen.queryByText('Gmail')).not.toBeInTheDocument();
+    expect(screen.queryByText('DealerCenter')).not.toBeInTheDocument();
   });
 
   it('shows connected tile status lines and the connected count', async () => {
@@ -93,22 +104,32 @@ describe('IntegrationsPage', () => {
 
     expect(await screen.findByText(/Connected • /)).toBeInTheDocument();
     expect(screen.getByText('Not configured')).toBeInTheDocument();
-    expect(screen.getByText('1 of 2 connected')).toBeInTheDocument();
+    expect(screen.getByText('1 of 3 connected')).toBeInTheDocument();
   });
 
-  it('shows a disabled "coming soon" Flowhub tile that is not counted as connectable', async () => {
-    const fetchMock = makeFetchMock();
+  it('shows the Flowhub tile as connectable (not "Coming soon") and counts it toward "of 3 connected"', async () => {
+    const fetchMock = makeFetchMock({ flowhub: { configured: false, webhook_configured: false } });
     vi.stubGlobal('fetch', fetchMock);
 
     render(<IntegrationsPage />);
 
     await screen.findByText('Flowhub');
-    expect(screen.getByText('Coming soon')).toBeInTheDocument();
-    let flowhubTile: HTMLElement = screen.getByText('Flowhub');
-    for (let i = 0; i < 3; i += 1) flowhubTile = flowhubTile.parentElement as HTMLElement;
-    expect(within(flowhubTile).getByRole('button', { name: /connect/i })).toBeDisabled();
-    // "of 2", not "of 3" — Flowhub isn't a real connectable slot.
-    expect(screen.getByText(/of 2 connected/)).toBeInTheDocument();
+    expect(screen.queryByText('Coming soon')).not.toBeInTheDocument();
+    expect(await screen.findByText(/of 3 connected/)).toBeInTheDocument();
+  });
+
+  it('submitting the Flowhub credentials form POSTs username/password and shows "Saved."', async () => {
+    const fetchMock = makeFetchMock({ flowhub: { configured: false, webhook_configured: false } });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<IntegrationsPage />);
+    const { user } = await openTile('Flowhub');
+
+    await user.type(screen.getByLabelText('Flowhub Username'), 'org@acme.com');
+    await user.type(screen.getByLabelText('Flowhub Password'), 'secret');
+    await user.click(screen.getAllByRole('button', { name: 'Save' })[0]);
+
+    await screen.findByText('Saved.');
   });
 
   it('Gmail controls are hidden until its tile is expanded via Manage', async () => {

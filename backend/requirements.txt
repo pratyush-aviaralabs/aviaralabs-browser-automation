@@ -22,3 +22,4 @@ fastapi-users-db-sqlalchemy==7.0.0
 httpx-oauth==0.17.0
 pytest-asyncio==1.5.0
 aiosqlite==0.22.1
+cryptography==46.0.7

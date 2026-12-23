@@ -17,3 +17,34 @@ services:
         max-file: "5"
     mem_limit: 1536m
     mem_reservation: 512m
+
+  flowhub-worker-stoc-automation:
+    # Flowhub runs for tenant_id=2 (Stoc Automation) — reuses the exact
+    # same image as the DealerCenter worker above (same Playwright base,
+    # same code checkout; only the entrypoint differs), since Flowhub's
+    # tables are tenant_id-filtered in the same shared schema rather than
+    # needing a per-org Postgres schema the way a second DealerCenter org
+    # would. Prepared here but deliberately not started yet — the run
+    # pipeline itself is being revisited before any org's runs actually
+    # process (see 2026-12-23-flowhub-integrations-design.md).
+    image: dealercenter-workflow-worker:${IMAGE_TAG:?IMAGE_TAG must be set}
+    container_name: flowhub-worker-stoc-automation
+    entrypoint: ["python", "scripts/run_integration_worker.py"]
+    environment:
+      - FLOWHUB_WORKER_TENANT_ID=2
+      - SESSION_LOCK_KEY=dealercenter_agent:flowhub_tenant_2
+    user: "999:988"
+    init: true
+    ipc: host
+    network_mode: host
+    restart: "no"
+    stop_grace_period: 310s
+    volumes:
+      - /opt/dealercenter-agent/shared:/opt/dealercenter-agent/shared
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    mem_limit: 1024m
+    mem_reservation: 384m

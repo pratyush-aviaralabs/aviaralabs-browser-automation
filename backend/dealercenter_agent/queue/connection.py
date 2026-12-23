@@ -19,6 +19,7 @@ WORKFLOW_RUN_QUEUE_NAME = "workflow_run"
 _redis_conn: Redis | None = None
 _invoice_ingestion_queue: Queue | None = None
 _workflow_run_queue: Queue | None = None
+_flowhub_run_queues: dict[int, Queue] = {}
 
 
 def get_redis_connection() -> Redis:
@@ -40,3 +41,13 @@ def get_workflow_run_queue() -> Queue:
     if _workflow_run_queue is None:
         _workflow_run_queue = Queue(WORKFLOW_RUN_QUEUE_NAME, connection=get_redis_connection())
     return _workflow_run_queue
+
+
+def get_flowhub_run_queue(tenant_id: int) -> Queue:
+    """One queue per org, named deterministically from tenant_id — never
+    stored anywhere, so the shared web process can route a run to the
+    right org's container just by computing the name, and each org's
+    worker only ever drains its own queue."""
+    if tenant_id not in _flowhub_run_queues:
+        _flowhub_run_queues[tenant_id] = Queue(f"flowhub_run_{tenant_id}", connection=get_redis_connection())
+    return _flowhub_run_queues[tenant_id]

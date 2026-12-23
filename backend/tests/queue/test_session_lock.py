@@ -1,7 +1,23 @@
+import importlib
+
 import fakeredis
 import pytest
 
 from dealercenter_agent.queue import session_lock
+
+
+def test_lock_key_defaults_to_the_existing_literal_value(monkeypatch):
+    monkeypatch.delenv("SESSION_LOCK_KEY", raising=False)
+    importlib.reload(session_lock)
+    assert session_lock.LOCK_KEY == "dealercenter_agent:active_dealercenter_session"
+
+
+def test_lock_key_honors_env_override(monkeypatch):
+    monkeypatch.setenv("SESSION_LOCK_KEY", "dealercenter_agent:flowhub_tenant_7")
+    importlib.reload(session_lock)
+    assert session_lock.LOCK_KEY == "dealercenter_agent:flowhub_tenant_7"
+    monkeypatch.delenv("SESSION_LOCK_KEY", raising=False)
+    importlib.reload(session_lock)
 
 
 @pytest.fixture

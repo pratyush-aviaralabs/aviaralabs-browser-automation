@@ -20,6 +20,7 @@ them immediately on SIGTERM, instead of leaving it to the TTL. Still
 not a substitute for the TTL — a SIGKILL/OOM-kill gives no chance to
 run any shutdown hook at all."""
 
+import os
 import threading
 import uuid
 
@@ -27,7 +28,11 @@ from redis.exceptions import WatchError
 
 from .connection import get_redis_connection
 
-LOCK_KEY = "dealercenter_agent:active_dealercenter_session"
+# Overridable per org (e.g. a Flowhub container sets its own value) so
+# a second org's concurrent browser session isn't needlessly serialized
+# against DealerCenter's — unset, this is exactly today's literal value,
+# so the existing DealerCenter container is unaffected.
+LOCK_KEY = os.environ.get("SESSION_LOCK_KEY", "dealercenter_agent:active_dealercenter_session")
 LOCK_TTL_SECONDS = 30 * 60
 
 _held_tokens: set[str] = set()

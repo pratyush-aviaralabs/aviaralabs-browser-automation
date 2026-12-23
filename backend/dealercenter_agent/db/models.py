@@ -367,3 +367,90 @@ class WebhookApiKey(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class Integration(Base):
+    """One row per org per integration type (e.g. tenant 7's Flowhub
+    connection). Generic on purpose — Flowhub is the first
+    integration_type, not a special case; a future, unrelated
+    integration reuses this same table with its own type string rather
+    than getting a parallel set of tables."""
+
+    __tablename__ = "integrations"
+    __table_args__ = (UniqueConstraint("tenant_id", "integration_type", name="uq_integration_tenant_type"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id"))
+    integration_type: Mapped[str] = mapped_column(String(64))
+    display_name: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class IntegrationCredential(Base):
+    """The org's login for the integration's target app. encrypted_password
+    is Fernet ciphertext (see utils/crypto.py) — never plaintext, unlike
+    DealerCenterCredentials above, since this holds real third-party
+    passwords for many orgs rather than one shared internal account."""
+
+    __tablename__ = "integration_credentials"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    integration_id: Mapped[int] = mapped_column(ForeignKey("integrations.id"), unique=True)
+    username: Mapped[str] = mapped_column(String(320))
+    encrypted_password: Mapped[str] = mapped_column(String(1024))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+    updated_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+class OutboundWebhook(Base):
+    """An org's outbound delivery target for its integration's run
+    results. encrypted_signing_secret is Fernet ciphertext when set,
+    None when the org hasn't configured one — delivery sends unsigned
+    in that case, never blocking on security being configured."""
+
+    __tablename__ = "outbound_webhooks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    integration_id: Mapped[int] = mapped_column(ForeignKey("integrations.id"), unique=True)
+    url: Mapped[str] = mapped_column(String(2048))
+    encrypted_signing_secret: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class IntegrationRun(Base):
+    """One row per run. Deliberately not WorkflowRun — WorkflowRun.invoice_id
+    is a required FK baked into workflow/jobs.py's logic, and a Flowhub
+    run has no invoice at all."""
+
+    __tablename__ = "integration_runs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    integration_id: Mapped[int] = mapped_column(ForeignKey("integrations.id"))
+    status: Mapped[str] = mapped_column(String(32))
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(String(2000), nullable=True)
+    webhook_delivered: Mapped[bool] = mapped_column(Boolean, default=False)
+    webhook_response_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class IntegrationRunStep(Base):
+    """One row per tool call within an IntegrationRun — the generic
+    analog of ToolRun, which is itself invoice-shaped (required
+    invoice_id) and so isn't reused here."""
+
+    __tablename__ = "integration_run_steps"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    integration_run_id: Mapped[int] = mapped_column(ForeignKey("integration_runs.id"))
+    step_order: Mapped[int] = mapped_column(Integer)
+    tool_name: Mapped[str] = mapped_column(String(255))
+    status: Mapped[str] = mapped_column(String(32))
+    output_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
