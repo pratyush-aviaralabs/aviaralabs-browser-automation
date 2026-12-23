@@ -8,7 +8,6 @@ from typing import Callable, Iterator
 
 from playwright.sync_api import Page, sync_playwright
 
-from ..config import BrowserConfig
 from .base import BrowserDriver
 
 # Confirmed required (2026-12-15): browser.close() has no built-in
@@ -354,18 +353,6 @@ def _close_with_timeout(
     return not timed_out.is_set()
 
 
-def _build_proxy_config() -> dict | None:
-    cfg = BrowserConfig()
-    if not cfg.proxy_server:
-        return None
-    proxy: dict = {"server": cfg.proxy_server}
-    if cfg.proxy_username:
-        proxy["username"] = cfg.proxy_username
-    if cfg.proxy_password:
-        proxy["password"] = cfg.proxy_password
-    return proxy
-
-
 @contextmanager
 def create_playwright_driver(
     headless: bool = True, storage_state: dict | None = None
@@ -388,7 +375,7 @@ def create_playwright_driver(
     # even called.
     pre_launch_pids = _descendant_pids(own_pid)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=headless, proxy=_build_proxy_config())
+        browser = pw.chromium.launch(headless=headless)
         context = (
             browser.new_context(storage_state=storage_state, viewport=viewport)
             if storage_state
