@@ -359,3 +359,29 @@ def test_run_detail_404s_for_a_run_belonging_to_another_tenant(app, client, db_s
     _acting_as(app, admin)
     response = client.get(f"/integrations/flowhub/runs/{other_run.id}")
     assert response.status_code == 404
+
+
+def test_schedule_pause_toggles_only_the_schedule_not_the_workflow(app, client, db_session):
+    tenant = _make_tenant(db_session)
+    admin = _make_admin(db_session, tenant_id=tenant.id)
+    _acting_as(app, admin)
+    client.put("/integrations/flowhub/workflows/accounting_med", json={"store_name": "X", "webhook_url": "https://hook.example.com/a"})
+    client.put("/integrations/flowhub/workflows/accounting_med/schedule", json={"frequency_unit": "DAY", "time_of_day": "06:00", "timezone": "UTC"})
+
+    response = client.patch("/integrations/flowhub/workflows/accounting_med/schedule", json={"is_active": False})
+    assert response.status_code == 200
+    assert response.json()["is_active"] is False
+
+    listed = client.get("/integrations/flowhub/workflows").json()
+    med = next(w for w in listed if w["workflow_key"] == "accounting_med")
+    assert med["schedule"]["is_active"] is False
+    assert med["is_active"] is True
+
+
+def test_schedule_pause_404s_when_no_schedule_exists_yet(app, client, db_session):
+    tenant = _make_tenant(db_session)
+    admin = _make_admin(db_session, tenant_id=tenant.id)
+    _acting_as(app, admin)
+    client.put("/integrations/flowhub/workflows/accounting_med", json={"store_name": "X", "webhook_url": "https://hook.example.com/a"})
+    response = client.patch("/integrations/flowhub/workflows/accounting_med/schedule", json={"is_active": False})
+    assert response.status_code == 404

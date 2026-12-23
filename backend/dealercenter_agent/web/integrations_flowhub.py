@@ -79,6 +79,10 @@ class FlowhubWorkflowScheduleUpsertRequest(BaseModel):
     timezone: str = "UTC"
 
 
+class FlowhubWorkflowSchedulePauseRequest(BaseModel):
+    is_active: bool
+
+
 def _require_effective_tenant_id(actor: User) -> int:
     """Flowhub credentials/webhooks/runs must belong to exactly one org
     — unlike a read-only list (where "no org selected" can mean "show
@@ -399,3 +403,33 @@ def flowhub_upsert_workflow_schedule(workflow_key: str, body: FlowhubWorkflowSch
             schedule.next_run_at = next_run_at
         session.commit()
         return {"next_run_at": next_run_at.isoformat()}
+
+
+@router.patch("/integrations/flowhub/workflows/{workflow_key}/schedule")
+def flowhub_pause_workflow_schedule(workflow_key: str, body: FlowhubWorkflowSchedulePauseRequest, actor: User = Depends(require_admin_or_above)):
+    """Only ever flips IntegrationWorkflowSchedule.is_active — never
+    IntegrationWorkflow.is_active, a separate row on a separate model
+    that this route doesn't touch."""
+    if workflow_key not in WORKFLOW_KEYS:
+        raise HTTPException(422, f"workflow_key must be one of {sorted(WORKFLOW_KEYS)}")
+    tenant_id = _require_effective_tenant_id(actor)
+    with _SESSION_FACTORY() as session:
+        integration = session.scalars(
+            select(Integration).where(Integration.tenant_id == tenant_id, Integration.integration_type == INTEGRATION_TYPE)
+        ).first()
+        workflow = (
+            session.scalars(select(IntegrationWorkflow).where(IntegrationWorkflow.integration_id == integration.id, IntegrationWorkflow.workflow_key == workflow_key)).first()
+            if integration
+            else None
+        )
+        schedule = (
+            session.scalars(select(IntegrationWorkflowSchedule).where(IntegrationWorkflowSchedule.integration_workflow_id == workflow.id)).first()
+            if workflow
+            else None
+        )
+        if schedule is None:
+            raise HTTPException(404, "No schedule configured for this workflow yet")
+
+        schedule.is_active = body.is_active
+        session.commit()
+        return {"is_active": schedule.is_active}
