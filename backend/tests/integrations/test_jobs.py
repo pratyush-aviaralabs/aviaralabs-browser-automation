@@ -3,7 +3,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from dealercenter_agent.db.models import AuthSession, Base, Integration, IntegrationCredential, IntegrationRun, IntegrationRunStep, OutboundWebhook, Tenant
+from dealercenter_agent.db.models import AuthSession, Base, Integration, IntegrationCredential, IntegrationRun, IntegrationRunStep, IntegrationWorkflow, OutboundWebhook, Tenant
 from dealercenter_agent.integrations import jobs
 from dealercenter_agent.tools.base import StepFailure, ToolResult, ToolStatus
 from dealercenter_agent.utils.crypto import encrypt_secret
@@ -117,3 +117,72 @@ def test_process_integration_run_failure_path_records_reason(monkeypatch, db):
         assert run.failure_reason == "login failed"
         steps = session.scalars(select(IntegrationRunStep).where(IntegrationRunStep.integration_run_id == run_id)).all()
         assert steps[0].status == "failed"
+
+
+def _make_workflow_run(session_factory) -> int:
+    with session_factory() as session:
+        tenant = Tenant(name="Acme")
+        session.add(tenant)
+        session.flush()
+        integration = Integration(tenant_id=tenant.id, integration_type="flowhub", display_name="Flowhub", status="connected")
+        session.add(integration)
+        session.flush()
+        cred = IntegrationCredential(integration_id=integration.id, username="u@acme.com", encrypted_password=encrypt_secret("p"))
+        workflow = IntegrationWorkflow(
+            integration_id=integration.id, workflow_key="accounting_rec", display_name="Accounting (Rec)",
+            report_type="REC", store_name="Strawberry Fields - DTC", webhook_url="https://hook.example.com/x", is_active=True,
+        )
+        session.add_all([cred, workflow])
+        session.flush()
+        run = IntegrationRun(integration_id=integration.id, status="running", integration_workflow_id=workflow.id)
+        session.add(run)
+        session.commit()
+        return run.id
+
+
+def test_process_integration_workflow_run_runs_tools_and_delivers_webhook(monkeypatch, db):
+    run_id = _make_workflow_run(db)
+    monkeypatch.setattr(jobs, "FlowhubLoginTool", _make_tool_class(ToolResult(status=ToolStatus.SUCCESS, data={})))
+    monkeypatch.setattr(
+        jobs, "FlowhubAccountingReportTool",
+        _make_tool_class(ToolResult(status=ToolStatus.SUCCESS, data={"date": "2026-12-21", "CASH": 1.0, "DEBIT": 0.0, "AEROPAY": 1.0})),
+    )
+    monkeypatch.setattr(
+        jobs, "FlowhubCategorySalesDownloadTool",
+        _make_tool_class(ToolResult(status=ToolStatus.SUCCESS, data={"filename": "r.csv", "csv_bytes": b"a,b\n"})),
+    )
+    delivered_calls = []
+    monkeypatch.setattr(jobs, "deliver_workflow_webhook", lambda *a, **kw: (delivered_calls.append((a, kw)) or (True, 200)))
+
+    jobs.process_integration_workflow_run(run_id)
+
+    with db() as session:
+        finished = session.get(IntegrationRun, run_id)
+        assert finished.status == "success"
+        assert finished.webhook_delivered is True
+        assert finished.webhook_response_status == 200
+        steps = session.scalars(
+            select(IntegrationRunStep).where(IntegrationRunStep.integration_run_id == run_id).order_by(IntegrationRunStep.step_order)
+        ).all()
+        assert [s.tool_name for s in steps] == ["FlowhubLoginTool", "FlowhubAccountingReportTool", "FlowhubCategorySalesDownloadTool"]
+        assert steps[2].output_json == {"filename": "r.csv", "csv_bytes_length": 4}
+    assert len(delivered_calls) == 1
+
+
+def test_process_integration_workflow_run_failure_path_records_reason(monkeypatch, db):
+    run_id = _make_workflow_run(db)
+    monkeypatch.setattr(jobs, "FlowhubLoginTool", _make_tool_class(ToolResult(status=ToolStatus.SUCCESS, data={})))
+    monkeypatch.setattr(
+        jobs, "FlowhubAccountingReportTool",
+        _make_tool_class(error=StepFailure("FlowhubAccountingReportTool", "detail table never appeared")),
+    )
+    delivered_calls = []
+    monkeypatch.setattr(jobs, "deliver_workflow_webhook", lambda *a, **kw: (delivered_calls.append((a, kw)) or (True, 200)))
+
+    jobs.process_integration_workflow_run(run_id)
+
+    with db() as session:
+        finished = session.get(IntegrationRun, run_id)
+        assert finished.status == "failed"
+        assert finished.failure_reason == "detail table never appeared"
+    assert delivered_calls == []

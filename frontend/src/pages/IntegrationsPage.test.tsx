@@ -10,6 +10,7 @@ const DC_STATUS = '/integrations/dealercenter-credentials/status';
 const DC_CREDS = '/integrations/dealercenter-credentials';
 const WEBHOOK_KEYS = '/webhook-api-keys';
 const FLOWHUB_STATUS = '/integrations/flowhub/status';
+const FLOWHUB_WORKFLOWS = '/integrations/flowhub/workflows';
 
 interface MockOptions {
   gmail?: unknown;
@@ -331,5 +332,44 @@ describe('IntegrationsPage', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Revoke' })).toBeDisabled();
     });
+  });
+
+  it('no longer renders per-workflow config/schedule forms, only credentials and the connectivity check', async () => {
+    // Confirmed (2026-12-24): workflow config (store/webhook) and
+    // schedule (time of day/timezone) moved to the Workflows and
+    // Schedulers pages respectively — this page keeps only credentials
+    // and the integration-wide connectivity check ("Run now").
+    const fetchMock = vi.fn((url: string, options?: RequestInit) => {
+      const method = options?.method ?? 'GET';
+      if (url === GMAIL_STATUS && method === 'GET') return jsonResponse(403, {});
+      if (url === FLOWHUB_STATUS && method === 'GET') return jsonResponse(200, { configured: true, webhook_configured: false, username: 'a@acme.com' });
+      return jsonResponse(200, {});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<IntegrationsPage />);
+    await openTile('Flowhub');
+
+    expect(screen.queryByLabelText('Rec Store Name')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Rec Webhook URL')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Rec Time of Day')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Rec Timezone')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Med Store Name')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Med Time of Day')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save Rec Workflow' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save Rec Schedule' })).not.toBeInTheDocument();
+
+    // Credentials and the connectivity check stay.
+    expect(screen.getByLabelText('Flowhub Username')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /run now/i })).toBeInTheDocument();
+  });
+
+  it('shows real logo images for all three integration tiles, not lucide icons', async () => {
+    vi.stubGlobal('fetch', makeFetchMock());
+    render(<IntegrationsPage />);
+
+    expect(await screen.findByAltText('Gmail logo')).toHaveAttribute('src', '/gmail-logo.svg');
+    expect(screen.getByAltText('DealerCenter logo')).toHaveAttribute('src', '/dealercenter-logo.png');
+    expect(screen.getByAltText('Flowhub logo')).toHaveAttribute('src', '/flowhub-logo.svg');
   });
 });

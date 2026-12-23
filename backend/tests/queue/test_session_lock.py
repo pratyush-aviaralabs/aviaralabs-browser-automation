@@ -97,3 +97,30 @@ def test_release_all_held_locks_leaves_a_different_processs_lock_alone(fake_redi
     session_lock.release_all_held_locks()
 
     assert session_lock.is_session_lock_held()
+
+
+def test_try_acquire_with_explicit_lock_key_does_not_touch_default_key(monkeypatch):
+    calls = []
+
+    class _FakeRedis:
+        def set(self, key, token, nx, ex):
+            calls.append(key)
+            return True
+
+    monkeypatch.setattr(session_lock, "get_redis_connection", lambda: _FakeRedis())
+    token = session_lock.try_acquire_session_lock(lock_key="dealercenter_agent:flowhub_tenant_7")
+    assert token is not None
+    assert calls == ["dealercenter_agent:flowhub_tenant_7"]
+
+
+def test_try_acquire_with_no_lock_key_uses_default(monkeypatch):
+    calls = []
+
+    class _FakeRedis:
+        def set(self, key, token, nx, ex):
+            calls.append(key)
+            return True
+
+    monkeypatch.setattr(session_lock, "get_redis_connection", lambda: _FakeRedis())
+    session_lock.try_acquire_session_lock()
+    assert calls == [session_lock.LOCK_KEY]

@@ -267,3 +267,68 @@ describe('SchedulersPage', () => {
     expect(screen.getByRole('option', { name: 'America/Denver' })).toBeInTheDocument();
   });
 });
+
+describe('SchedulersPage — Flowhub mode', () => {
+  function makeFlowhubFetchMock(workflows: unknown[], onPatch?: (key: string, body: unknown) => void, onPut?: (key: string, body: unknown) => void) {
+    return vi.fn((url: string, options?: RequestInit) => {
+      const method = options?.method ?? 'GET';
+      if (url === '/integrations/flowhub/workflows' && method === 'GET') return jsonResponse(200, workflows);
+      const patchMatch = /^\/integrations\/flowhub\/workflows\/([^/]+)\/schedule$/.exec(url);
+      if (patchMatch && method === 'PATCH') {
+        onPatch?.(patchMatch[1], JSON.parse(options!.body as string));
+        return jsonResponse(200, { is_active: JSON.parse(options!.body as string).is_active });
+      }
+      if (patchMatch && method === 'PUT') {
+        onPut?.(patchMatch[1], JSON.parse(options!.body as string));
+        return jsonResponse(200, { next_run_at: '2026-12-24T04:15:00' });
+      }
+      return jsonResponse(200, {});
+    });
+  }
+
+  it('defaults to DealerCenter mode and renders exactly as before', async () => {
+    vi.stubGlobal('fetch', makeFetchMock());
+    render(<SchedulersPage />);
+    expect(await screen.findByText('New scheduler')).toBeInTheDocument();
+  });
+
+  it('flowhub mode shows each workflow\'s time/timezone, or "Unscheduled" when schedule is null', async () => {
+    vi.stubGlobal(
+      'fetch',
+      makeFlowhubFetchMock([
+        { workflow_key: 'accounting_rec', display_name: 'Accounting (Rec)', schedule: { frequency_unit: 'DAY', time_of_day: '09:45', timezone: 'Asia/Kolkata', next_run_at: '2026-12-24T04:15:00', is_active: true } },
+        { workflow_key: 'accounting_med', display_name: 'Accounting (Med)', schedule: null },
+      ]),
+    );
+    const user = userEvent.setup();
+    render(<SchedulersPage />);
+
+    await user.click(screen.getByRole('button', { name: 'Flowhub' }));
+
+    const recRow = (await screen.findByText('Accounting (Rec)')).closest('tr')!;
+    expect(within(recRow).getByDisplayValue('09:45')).toBeInTheDocument();
+    expect(within(recRow).getByDisplayValue('Asia/Kolkata')).toBeInTheDocument();
+
+    const medRow = screen.getByText('Accounting (Med)').closest('tr')!;
+    expect(within(medRow).getByText('Unscheduled')).toBeInTheDocument();
+  });
+
+  it('pausing a flowhub schedule PATCHes is_active:false and reloads', async () => {
+    const patches: Array<[string, unknown]> = [];
+    vi.stubGlobal(
+      'fetch',
+      makeFlowhubFetchMock(
+        [{ workflow_key: 'accounting_rec', display_name: 'Accounting (Rec)', schedule: { frequency_unit: 'DAY', time_of_day: '09:45', timezone: 'Asia/Kolkata', next_run_at: '2026-12-24T04:15:00', is_active: true } }],
+        (key, body) => patches.push([key, body]),
+      ),
+    );
+    const user = userEvent.setup();
+    render(<SchedulersPage />);
+
+    await user.click(screen.getByRole('button', { name: 'Flowhub' }));
+    const recRow = (await screen.findByText('Accounting (Rec)')).closest('tr')!;
+    await user.click(within(recRow).getByRole('checkbox', { name: /active/i }));
+
+    expect(patches).toEqual([['accounting_rec', { is_active: false }]]);
+  });
+});

@@ -221,6 +221,28 @@ class PlaywrightDriver(BrowserDriver):
             self._locator(trigger_selector).first.click()
         fc_info.value.set_files(file_path)
 
+    def download_via_click(self, selector: str, timeout_ms: int = 30000) -> tuple[str, bytes]:
+        with self.page.expect_download(timeout=timeout_ms) as download_info:
+            self._locator(selector).first.click()
+        download = download_info.value
+        return download.suggested_filename, Path(download.path()).read_bytes()
+
+    def select_option_prefix(self, trigger_selector: str, option_text_prefix: str) -> None:
+        self._locator(trigger_selector).first.click()
+        # Confirmed live (2026-12-24): a plain get_by_text(..., exact=False)
+        # scan of the whole page matches decoy text before the real open
+        # option — Flowhub's own Store select carries a hidden "Recreational"
+        # license-type label, so a page-wide search for "Rec" matched that
+        # instead of the Type dropdown's actual "Rec" option, every time,
+        # with no error (the click just landed on the wrong, usually
+        # invisible, element). get_by_role("option", ...) is scoped to the
+        # open listbox's real options only — confirmed exactly 3 role=option
+        # matches ("Both", "Med", "Rec") for Flowhub's Type dropdown, no
+        # decoys.
+        self._scope().get_by_role("option", name=option_text_prefix, exact=False).first.click()
+        # Closes the dropdown so it can't cover whatever's clicked next.
+        self.page.keyboard.press("Escape")
+
     def get_text(self, selector: str) -> str:
         return self._locator(selector).first.inner_text()
 

@@ -12,19 +12,20 @@ moment the login/refresh thread actually finishes, independent of
 whatever the client's WebSocket does."""
 
 from dealercenter_agent.web import app as app_module
+from dealercenter_agent.web import run_state as run_state_module
 
 
 def test_run_login_refresh_and_release_sets_stop_event_on_success(monkeypatch):
     monkeypatch.setattr(app_module, "run_login_refresh_session", lambda emit, mfa_waiter: None)
     run_id = "run-1"
-    state = app_module.RunState()
-    app_module.RUNS[run_id] = state
-    app_module._ACTIVE_RUN_ID = run_id
+    state = run_state_module.RunState()
+    run_state_module.RUNS[run_id] = state
+    run_state_module.claim_active_run(run_id)
 
     app_module._run_login_refresh_and_release(run_id, lambda payload: None, mfa_waiter=lambda: "")
 
     assert state.stop_event.is_set()
-    assert app_module._active_session_running() is False
+    assert run_state_module.active_session_running() is False
 
 
 def test_run_login_refresh_and_release_sets_stop_event_even_on_failure(monkeypatch):
@@ -33,9 +34,9 @@ def test_run_login_refresh_and_release_sets_stop_event_even_on_failure(monkeypat
 
     monkeypatch.setattr(app_module, "run_login_refresh_session", _boom)
     run_id = "run-2"
-    state = app_module.RunState()
-    app_module.RUNS[run_id] = state
-    app_module._ACTIVE_RUN_ID = run_id
+    state = run_state_module.RunState()
+    run_state_module.RUNS[run_id] = state
+    run_state_module.claim_active_run(run_id)
 
     try:
         app_module._run_login_refresh_and_release(run_id, lambda payload: None, mfa_waiter=lambda: "")
@@ -43,4 +44,4 @@ def test_run_login_refresh_and_release_sets_stop_event_even_on_failure(monkeypat
         pass
 
     assert state.stop_event.is_set()
-    assert app_module._active_session_running() is False
+    assert run_state_module.active_session_running() is False

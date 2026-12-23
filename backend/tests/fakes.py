@@ -23,6 +23,8 @@ class FakeBrowserDriver(BrowserDriver):
         self.find_all_values_results: dict[str, list[str]] = {}
         self.select_calls: list[tuple[str, str]] = []
         self.uploaded_files: list[tuple[str, str]] = []
+        self.download_calls: list[str] = []
+        self.select_prefix_calls: list[tuple[str, str]] = []
         self.on_click_submit_near: Callable[[str], None] | None = None
         self.on_wait_visible: Callable[[str, int], bool] | None = None
         self.on_find_all_text: Callable[[str], list[str]] | None = None
@@ -31,6 +33,8 @@ class FakeBrowserDriver(BrowserDriver):
         self.on_wait_hidden: Callable[[str, int], bool] | None = None
         self.on_type_text: Callable[[str, str], None] | None = None
         self.on_press: Callable[[str, str], None] | None = None
+        self.on_download_via_click: Callable[[str, int], tuple[str, bytes]] | None = None
+        self.on_select_option_prefix: Callable[[str, str], None] | None = None
         self.key_presses: list[tuple[str, str]] = []
         self.frame_selectors: list[str] = []
         self.wait_hidden_calls: list[str] = []
@@ -119,6 +123,17 @@ class FakeBrowserDriver(BrowserDriver):
 
     def upload_via_button(self, trigger_selector: str, file_path: str) -> None:
         self.uploaded_files.append((trigger_selector, file_path))
+
+    def download_via_click(self, selector: str, timeout_ms: int = 30000) -> tuple[str, bytes]:
+        self.download_calls.append(selector)
+        if self.on_download_via_click:
+            return self.on_download_via_click(selector, timeout_ms)
+        return ("fake.csv", b"")
+
+    def select_option_prefix(self, trigger_selector: str, option_text_prefix: str) -> None:
+        self.select_prefix_calls.append((trigger_selector, option_text_prefix))
+        if self.on_select_option_prefix:
+            self.on_select_option_prefix(trigger_selector, option_text_prefix)
 
     def save_session(self) -> dict:
         return {"cookies": [], "origins": []}

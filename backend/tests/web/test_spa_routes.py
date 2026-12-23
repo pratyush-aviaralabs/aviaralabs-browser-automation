@@ -18,6 +18,7 @@ requires_frontend_dist = pytest.mark.skipif(
     # Clean paths — this SPA's own canonical URLs.
     "/login",
     "/app-relay/invoices",
+    "/app-relay/workflows",
     "/app-relay/workflow-runs",
     "/app-relay/schedulers",
     "/app-relay/integrations",
@@ -28,6 +29,7 @@ requires_frontend_dist = pytest.mark.skipif(
     # OAuth callback target) keep working unchanged.
     "/login.html",
     "/app-relay/invoices.html",
+    "/app-relay/workflows.html",
     "/app-relay/workflow-runs.html",
     "/app-relay/schedulers.html",
     "/app-relay/integrations.html",
@@ -112,3 +114,14 @@ def test_frontend_dist_assets_directory_exists_in_this_checkout():
     # actually present here, so the parametrized SPA-route tests above
     # are exercising the real built assets rather than silently 404ing.
     assert (FRONTEND_DIST_DIR / "assets").is_dir()
+
+
+@pytest.mark.parametrize("path,content_type", [
+    ("/gmail-logo.svg", "image/svg+xml"),
+    ("/dealercenter-logo.png", "image/png"),
+    ("/flowhub-logo.svg", "image/svg+xml"),
+])
+def test_integration_logos_are_served(path, content_type):
+    resp = client.get(path)
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].startswith(content_type)

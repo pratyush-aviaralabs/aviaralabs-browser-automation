@@ -45,3 +45,34 @@ def deliver_webhook_result(run: IntegrationRun, webhook: OutboundWebhook | None,
         run.webhook_response_status = response.status_code
     except Exception:  # noqa: BLE001 - best-effort delivery, never block the caller
         pass
+
+
+def deliver_workflow_webhook(
+    webhook_url: str,
+    encrypted_secret: str | None,
+    *,
+    fields: dict,
+    file_name: str,
+    file_bytes: bytes,
+) -> tuple[bool, int | None]:
+    """Fire-and-forget multipart delivery for a report-workflow run.
+    Signs only the JSON-serialized fields (not the multipart body,
+    whose boundary is random per request and so isn't reproducible by
+    the receiver) when a secret is configured."""
+    body = json.dumps(fields, separators=(",", ":"), sort_keys=True).encode()
+    headers: dict[str, str] = {}
+    if encrypted_secret:
+        secret = decrypt_secret(encrypted_secret)
+        headers["X-Flowhub-Signature"] = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+    try:
+        response = httpx.post(
+            webhook_url,
+            data={"payload": body},
+            files={"file": (file_name, file_bytes)},
+            headers=headers or None,
+            timeout=_TIMEOUT_SECONDS,
+        )
+        return True, response.status_code
+    except Exception:  # noqa: BLE001 - best-effort delivery, never block the caller
+        return False, None

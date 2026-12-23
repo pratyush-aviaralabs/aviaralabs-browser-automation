@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from dealercenter_agent.auth.backend import current_active_user
 from dealercenter_agent.db.models import ROLE_SUPERADMIN, User
 from dealercenter_agent.web import app as app_module
+from dealercenter_agent.web import run_state as run_state_module
 
 FORM_FIELDS = {
     "vendor_name": "Hillside Auto Detail LLC",
@@ -38,7 +39,7 @@ class ImmediateThread:
 def client(monkeypatch, tmp_path):
     monkeypatch.setattr(app_module, "StorageConfig", lambda: _FakeStorageConfig(tmp_path))
     monkeypatch.setattr(app_module, "threading", _FakeThreadingModule())
-    app_module._ACTIVE_RUN_ID = None
+    run_state_module._ACTIVE_RUN_ID = None
 
     active_user = User(
         email="test-active-user@test.com", hashed_password="x", is_active=True,
@@ -48,7 +49,7 @@ def client(monkeypatch, tmp_path):
 
     yield TestClient(app_module.app)
     app_module.app.dependency_overrides.clear()
-    app_module._ACTIVE_RUN_ID = None
+    run_state_module._ACTIVE_RUN_ID = None
 
 
 class _FakeStorageConfig:

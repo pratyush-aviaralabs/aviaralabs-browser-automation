@@ -14,6 +14,7 @@ import {
   Plug,
   Sun,
   Users,
+  Workflow,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
@@ -33,7 +34,8 @@ interface NavLinkDef {
 // paths registered as aliases for Live Run's own hardcoded sidebar links.
 const NAV_LINKS: NavLinkDef[] = [
   { to: '/app-relay/invoices', label: 'Invoices', icon: FileText },
-  { to: '/app-relay/workflow-runs', label: 'Workflow Runs', icon: History },
+  { to: '/app-relay/workflows', label: 'Workflows', icon: Workflow },
+  { to: '/app-relay/workflow-runs', label: 'Run Logs', icon: History },
   { to: '/app-relay/schedulers', label: 'Schedulers', icon: CalendarClock },
   { to: '/app-relay/integrations', label: 'Integrations', icon: Plug },
   { to: '/app-relay/organizations', label: 'Organizations', icon: Building2 },
