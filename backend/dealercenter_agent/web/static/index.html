@@ -50,6 +50,30 @@
           id="prefill-pdf-instruction"> — attach its PDF, then click Run.</span>
       </div>
 
+      <div class="flex items-center gap-2">
+        <button type="button" id="app-toggle-dealercenter" class="sc-btn sc-btn-sm sc-btn-primary">DealerCenter</button>
+        <button type="button" id="app-toggle-flowhub" class="sc-btn sc-btn-sm sc-btn-outline">Flowhub</button>
+      </div>
+
+      <form id="flowhub-run-form" class="hidden sc-card p-4 grid grid-cols-2 md:grid-cols-4 gap-3 items-end">
+        <div class="col-span-2 md:col-span-1">
+          <label class="sc-label">Date</label>
+          <input name="date" type="date" required class="sc-input w-full">
+        </div>
+        <div class="col-span-2 md:col-span-1">
+          <label class="sc-label">Store</label>
+          <input name="store_name" type="text" required class="sc-input w-full" value="Strawberry Fields - DTC">
+        </div>
+        <div class="col-span-2 md:col-span-1">
+          <label class="sc-label">Type</label>
+          <select name="report_type" required class="sc-select w-full">
+            <option value="REC">Rec</option>
+            <option value="MED">Med</option>
+          </select>
+        </div>
+        <button type="submit" class="sc-btn sc-btn-primary col-span-2 md:col-span-1">Run</button>
+      </form>
+
       <form id="run-form" class="sc-card p-4 grid grid-cols-2 md:grid-cols-6 gap-3 items-end">
         <div class="col-span-2 md:col-span-1">
           <label class="sc-label">VIN</label>
@@ -276,6 +300,9 @@
 
   <script>
     const form = document.getElementById('run-form');
+    const flowhubForm = document.getElementById('flowhub-run-form');
+    const appToggleDealerCenter = document.getElementById('app-toggle-dealercenter');
+    const appToggleFlowhub = document.getElementById('app-toggle-flowhub');
     const prefillBanner = document.getElementById('prefill-banner');
     const prefillInvoiceNumber = document.getElementById('prefill-invoice-number');
     const prefillPdfInstruction = document.getElementById('prefill-pdf-instruction');
@@ -466,6 +493,37 @@
       e.preventDefault();
       startSession('/run', { method: 'POST', body: new FormData(form) });
     });
+
+    flowhubForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(flowhubForm).entries());
+      startSession('/integrations/flowhub/live-run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+    });
+
+    function showDealerCenterForm() {
+      form.classList.remove('hidden');
+      flowhubForm.classList.add('hidden');
+      appToggleDealerCenter.classList.remove('sc-btn-outline');
+      appToggleDealerCenter.classList.add('sc-btn-primary');
+      appToggleFlowhub.classList.remove('sc-btn-primary');
+      appToggleFlowhub.classList.add('sc-btn-outline');
+    }
+
+    function showFlowhubForm() {
+      flowhubForm.classList.remove('hidden');
+      form.classList.add('hidden');
+      appToggleFlowhub.classList.remove('sc-btn-outline');
+      appToggleFlowhub.classList.add('sc-btn-primary');
+      appToggleDealerCenter.classList.remove('sc-btn-primary');
+      appToggleDealerCenter.classList.add('sc-btn-outline');
+    }
+
+    appToggleDealerCenter.addEventListener('click', showDealerCenterForm);
+    appToggleFlowhub.addEventListener('click', showFlowhubForm);
 
     loginRefreshBtn.addEventListener('click', () => {
       startSession('/login/refresh', { method: 'POST' });
